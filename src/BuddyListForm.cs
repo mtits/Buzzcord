@@ -84,8 +84,6 @@ namespace Buzzcord
             BackColor = Icons.Panel;
             MinimumSize = new Size(230, 360);
             StartPosition = FormStartPosition.Manual;
-            LoadBounds();
-
             foreach (var k in (Settings.Get("Collapsed." + session.TokenKey, "Offline|guilds")).Split('|')) if (k.Length > 0) collapsed.Add(k);
 
             BuildMenu();
@@ -95,7 +93,7 @@ namespace Buzzcord
             recheck.Tick += (s, e) => { recheck.Stop(); header.Invalidate(); };
             Disposed += (s, e) => recheck.Dispose();
 
-            list.RowHeight = r => ((Row)r).Height;
+            list.RowHeight = r => S(((Row)r).Height);
             list.RowKey = r => ((Row)r).Key;
             list.DrawRow += (g, r, b, sel, hov) => DrawRow(g, (Row)r, b, sel, hov);
             list.RowClick += (r, e) =>
@@ -172,7 +170,8 @@ namespace Buzzcord
             Controls.Add(header);
             Controls.Add(strip);
             Controls.Add(MainMenuStrip);
-
+            Dpi.Fit(this);
+            LoadBounds();
             rebuildTimer.Tick += (s, e) => { rebuildTimer.Stop(); if (dirty) Rebuild(); };
             tick.Tick += (s, e) => { if (card.Height > 0) card.Invalidate(); };
             tick.Start();
@@ -242,8 +241,8 @@ namespace Buzzcord
                     if (scr.WorkingArea.IntersectsWith(r)) { Bounds = r; return; }
             }
             var wa = Screen.PrimaryScreen.WorkingArea;
-            int offset = app.WindowCount * 270;
-            Bounds = new Rectangle(wa.Right - 290 - offset, wa.Top + 40, 270, Math.Min(640, wa.Height - 80));
+            int offset = app.WindowCount * S(270);
+            Bounds = new Rectangle(wa.Right - S(290) - offset, wa.Top + S(40), S(270), Math.Min(S(640), wa.Height - S(80)));
         }
 
         void SaveBounds()
@@ -315,9 +314,9 @@ namespace Buzzcord
             foreach (var st in new[] { "online", "idle", "dnd", "invisible" })
             {
                 string value = st;
-                var item = new ToolStripMenuItem(Icons.StatusLabel(st), Icons.Status(st, 16), (s, e) => Session.SetStatus(value));
+                var item = new ToolStripMenuItem(Icons.StatusLabel(st), Icons.Status(st, S(16)), (s, e) => Session.SetStatus(value));
                 status.DropDownItems.Add(item);
-                statusMenu.Items.Add(new ToolStripMenuItem(Icons.StatusLabel(st), Icons.Status(st, 16), (s, e) => Session.SetStatus(value)));
+                statusMenu.Items.Add(new ToolStripMenuItem(Icons.StatusLabel(st), Icons.Status(st, S(16)), (s, e) => Session.SetStatus(value)));
             }
             status.DropDownItems.Add(new ToolStripSeparator());
             status.DropDownItems.Add("Set &custom status...", null, (s, e) => EditCustomStatus());
@@ -377,6 +376,7 @@ namespace Buzzcord
             help.DropDownItems.Add("About Buzzcord", null, (s, e) => AboutForm.Open(this));
 
             menu.Items.AddRange(new ToolStripItem[] { messenger, status, options, help });
+            Dpi.Icons(statusMenu);
             MainMenuStrip = menu;
         }
 
@@ -443,7 +443,7 @@ namespace Buzzcord
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
             Icons.FillHeader(g, header.ClientRectangle);
             var me = Session.Me;
-            var avatarRect = new Rectangle(8, 9, 58, 58);
+            var avatarRect = AvatarRect;
             using (var br = new SolidBrush(Theme.Window)) g.FillRectangle(br, avatarRect);
             if (me != null)
             {
@@ -452,25 +452,25 @@ namespace Buzzcord
             }
             using (var pen = new Pen(Color.FromArgb(0xB0, 0x90, 0x20))) g.DrawRectangle(pen, avatarRect);
 
-            int x = 74;
+            int x = S(74);
             using (var bold = new Font("Arial", 10f, FontStyle.Bold))
-                using (var br = new SolidBrush(Theme.Text)) g.DrawString(me != null ? me.DisplayName : "Signing in...", bold, br, x, 7);
+                using (var br = new SolidBrush(Theme.Text)) g.DrawString(me != null ? me.DisplayName : "Signing in...", bold, br, x, S(7));
 
             // Auto-Away shows here without changing the status you picked.
             bool away = Session.AutoAwayOn && Session.Status == "online";
-            g.DrawImage(Icons.Status(Session.ShownStatus, 14), x, 27, 14, 14);
+            g.DrawImage(Icons.Status(Session.ShownStatus, S(14)), x, S(27), S(14), S(14));
             string label = (away ? "Away (idle)" : Icons.StatusLabel(Session.Status)) + " ▾";
             using (var link = new Font("Tahoma", 8.25f, FontStyle.Underline))
             {
                 var sz = g.MeasureString(label, link);
-                using (var br = new SolidBrush(Theme.Link)) g.DrawString(label, link, br, x + 16, 27);
-                statusLinkRect = new Rectangle(x, 25, (int)sz.Width + 18, 18);
+                using (var br = new SolidBrush(Theme.Link)) g.DrawString(label, link, br, x + S(16), S(27));
+                statusLinkRect = new Rectangle(x, S(25), (int)sz.Width + S(18), S(18));
             }
 
             string custom = string.IsNullOrEmpty(Session.CustomStatusText) ? "[set a status message]" : Session.CustomStatusText;
             using (var f = new Font("Tahoma", 8f, FontStyle.Italic))
             {
-                var rect = new RectangleF(x, 43, header.Width - x - 6, 15);
+                var rect = new RectangleF(x, S(43), header.Width - x - S(6), S(15));
                 using (var br = new SolidBrush(string.IsNullOrEmpty(Session.CustomStatusText) ? Theme.SubText : Theme.Dim)) g.DrawString(custom, f, br, rect, Ellipsis());
                 customLinkRect = Rectangle.Round(rect);
             }
@@ -485,7 +485,7 @@ namespace Buzzcord
                 using (var f = new Font("Tahoma", 8f, hiddenByDiscord ? FontStyle.Underline : FontStyle.Regular))
                 using (var br = new SolidBrush(hiddenByDiscord ? Color.FromArgb(0xD0, 0x30, 0x30) : Icons.Purple))
                 {
-                    var rect = new RectangleF(x, 58, header.Width - x - 6, 15);
+                    var rect = new RectangleF(x, S(58), header.Width - x - S(6), S(15));
                     g.DrawString(sharing, f, br, rect, Ellipsis());
                     if (acts.Count > 0) gameLinkRect = Rectangle.Round(rect);
                 }
@@ -512,6 +512,10 @@ namespace Buzzcord
             });
         }
 
+        static int S(int px) { return Dpi.S(px); }
+
+        static Rectangle AvatarRect { get { return Dpi.R(8, 9, 58, 58); } }
+
         static StringFormat Ellipsis()
         {
             return new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter };
@@ -519,7 +523,7 @@ namespace Buzzcord
 
         void HeaderClick(object sender, MouseEventArgs e)
         {
-            if (new Rectangle(8, 9, 58, 58).Contains(e.Location) && Session.Me != null) ProfileForm.Open(Session, Session.Me.Id, null);
+            if (AvatarRect.Contains(e.Location) && Session.Me != null) ProfileForm.Open(Session, Session.Me.Id, null);
             else if (statusLinkRect.Contains(e.Location)) statusMenu.Show(header, new Point(statusLinkRect.Left, statusLinkRect.Bottom));
             else if (customLinkRect.Contains(e.Location)) EditCustomStatus();
             else if (gameLinkRect.Contains(e.Location))
@@ -971,18 +975,18 @@ namespace Buzzcord
             {
                 using (var br = new LinearGradientBrush(b, Icons.GroupBack, HeaderEnd, 90f)) g.FillRectangle(br, b);
                 string arrow = collapsed.Contains(r.Key.Substring(1)) ? "▸" : "▾";
-                DrawText(g, arrow + " " + r.Text, fNameBold, Icons.Purple, b.X + 4, b.Y + 4, b.Width - 8, 15);
+                DrawText(g, arrow + " " + r.Text, fNameBold, Icons.Purple, b.X + S(4), b.Y + S(4), b.Width - S(8), S(15));
                 return;
             }
 
             using (var back = new SolidBrush(selected ? SelectedBack : hover ? HoverBack : Theme.Window)) g.FillRectangle(back, b);
-            int x = b.X + 6 + r.Indent;
+            int x = b.X + S(6 + r.Indent);
             var s = Session;
 
             switch (r.Kind)
             {
                 case Kind.Empty:
-                    DrawText(g, r.Text, fName, Theme.SubText, x, b.Y + 8, b.Width - 12, 15);
+                    DrawText(g, r.Text, fName, Theme.SubText, x, b.Y + S(8), b.Width - S(12), S(15));
                     break;
 
                 case Kind.Friend:
@@ -990,21 +994,21 @@ namespace Buzzcord
                     {
                         var p = r.Id != null ? s.PresenceOf(r.Id) : new Presence();
                         bool unread = r.Channel != null ? s.IsUnread(r.Channel) : UnreadDmWith(r.Id);
-                        Blit(g, Icons.Status(p.Status, 16), x, b.Y + 10);
-                        int textX = x + 21;
-                        int avatar = b.Height - 8;
-                        int textW = b.Right - textX - avatar - 10;
+                        Blit(g, Icons.Status(p.Status, S(16)), x, b.Y + S(10));
+                        int textX = x + S(21);
+                        int avatar = b.Height - S(8);
+                        int textW = b.Right - textX - avatar - S(10);
                         string name = r.Id != null ? s.NameOf(r.Id) : s.ChannelTitle(r.Channel);
                         int mentions = r.Channel != null ? s.MentionCount(r.Channel.Id) : 0;
                         if (mentions > 0) name += " (" + mentions + ")";
-                        DrawText(g, name, unread ? fNameBold : fName, unread ? Icons.Purple : Theme.Text, textX, b.Y + 3, textW, 15);
+                        DrawText(g, name, unread ? fNameBold : fName, unread ? Icons.Purple : Theme.Text, textX, b.Y + S(3), textW, S(15));
                         string line = p.Summary;
                         if (line != null)
-                            DrawText(g, line, fSmall, p.MainActivity != null ? Playing : Theme.SubText, textX, b.Y + 19, textW, 14);
+                            DrawText(g, line, fSmall, p.MainActivity != null ? Playing : Theme.SubText, textX, b.Y + S(19), textW, S(14));
                         if (r.Id != null)
                         {
-                            var rect = new Rectangle(b.Right - avatar - 6, b.Y + 4, avatar, avatar);
-                            var img = ImageCache.Scaled(s.GetUser(r.Id).AvatarUrl(64), avatar, list.Invalidate);
+                            var rect = new Rectangle(b.Right - avatar - S(6), b.Y + S(4), avatar, avatar);
+                            var img = ImageCache.Scaled(s.GetUser(r.Id).AvatarUrl(AvatarSize(avatar)), avatar, list.Invalidate);
                             if (img != null) Blit(g, img, rect.X, rect.Y);
                             else using (var br = new SolidBrush(Theme.Placeholder)) g.FillRectangle(br, rect);
                             using (var pen = new Pen(Theme.Border)) g.DrawRectangle(pen, rect);
@@ -1016,16 +1020,16 @@ namespace Buzzcord
                     {
                         bool unread = s.IsUnread(r.Channel);
                         // Two little buddies for a group.
-                        Blit(g, Icons.Status("online", 12), x, b.Y + 4);
-                        Blit(g, Icons.Status("online", 12), x + 6, b.Y + 9);
-                        DrawText(g, s.ChannelTitle(r.Channel), unread ? fNameBold : fName, unread ? Icons.Purple : Theme.Text, x + 22, b.Y + 5, b.Right - x - 26, 15);
+                        Blit(g, Icons.Status("online", S(12)), x, b.Y + S(4));
+                        Blit(g, Icons.Status("online", S(12)), x + S(6), b.Y + S(9));
+                        DrawText(g, s.ChannelTitle(r.Channel), unread ? fNameBold : fName, unread ? Icons.Purple : Theme.Text, x + S(22), b.Y + S(5), b.Right - x - S(26), S(15));
                         break;
                     }
 
                 case Kind.Guild:
                     {
-                        var rect = new Rectangle(x, b.Y + 3, 18, 18);
-                        var img = ImageCache.Scaled(r.Guild.IconUrl(32), 18, list.Invalidate);
+                        var rect = new Rectangle(x, b.Y + S(3), S(18), S(18));
+                        var img = ImageCache.Scaled(r.Guild.IconUrl(AvatarSize(rect.Width)), rect.Width, list.Invalidate);
                         if (img != null) Blit(g, img, rect.X, rect.Y);
                         else
                         {
@@ -1039,27 +1043,27 @@ namespace Buzzcord
                             if (c.IsText) mentions += s.MentionCount(c.Id);
                         bool open = !collapsed.Contains("g" + r.Guild.Id) && !(collapsed.Contains("guilds") && !collapsed.Contains("open:" + r.Guild.Id));
                         string text = (open ? "▾ " : "▸ ") + r.Guild.Name + (mentions > 0 ? " (" + mentions + ")" : "");
-                        DrawText(g, text, mentions > 0 ? fNameBold : fName, muted ? Theme.SubText : Theme.Text, x + 22, b.Y + 5, b.Right - x - 26, 15);
+                        DrawText(g, text, mentions > 0 ? fNameBold : fName, muted ? Theme.SubText : Theme.Text, x + S(22), b.Y + S(5), b.Right - x - S(26), S(15));
                         break;
                     }
 
                 case Kind.Category:
-                    DrawText(g, r.Text, fCategory, Theme.SubText, x, b.Y + 3, b.Right - x - 4, 13);
+                    DrawText(g, r.Text, fCategory, Theme.SubText, x, b.Y + S(3), b.Right - x - S(4), S(13));
                     break;
 
                 case Kind.Pending:
                     {
-                        Blit(g, Icons.Status(r.Text == "in" ? "online" : "offline", 16), x, b.Y + 10);
-                        int textX = x + 21;
-                        int avatar = b.Height - 8;
-                        int textW = b.Right - textX - avatar - 10;
-                        DrawText(g, s.NameOf(r.Id), r.Text == "in" ? fNameBold : fName, r.Text == "in" ? Icons.Purple : Theme.Text, textX, b.Y + 3, textW, 15);
-                        if (r.Text == "out") DrawText(g, "Request sent", fSmall, Theme.SubText, textX, b.Y + 19, textW, 14);
+                        Blit(g, Icons.Status(r.Text == "in" ? "online" : "offline", S(16)), x, b.Y + S(10));
+                        int textX = x + S(21);
+                        int avatar = b.Height - S(8);
+                        int textW = b.Right - textX - avatar - S(10);
+                        DrawText(g, s.NameOf(r.Id), r.Text == "in" ? fNameBold : fName, r.Text == "in" ? Icons.Purple : Theme.Text, textX, b.Y + S(3), textW, S(15));
+                        if (r.Text == "out") DrawText(g, "Request sent", fSmall, Theme.SubText, textX, b.Y + S(19), textW, S(14));
                         foreach (var link in PendingLinks(r, b))
                             DrawText(g, link.Value == "accept" ? "Accept" : link.Value == "ignore" ? "Ignore" : "Cancel", fLink,
-                                link.Value == "accept" ? Playing : Theme.Link, link.Key.X, link.Key.Y, link.Key.Width + 6, link.Key.Height);
-                        var rect = new Rectangle(b.Right - avatar - 6, b.Y + 4, avatar, avatar);
-                        var img = ImageCache.Scaled(s.GetUser(r.Id).AvatarUrl(64), avatar, list.Invalidate);
+                                link.Value == "accept" ? Playing : Theme.Link, link.Key.X, link.Key.Y, link.Key.Width + S(6), link.Key.Height);
+                        var rect = new Rectangle(b.Right - avatar - S(6), b.Y + S(4), avatar, avatar);
+                        var img = ImageCache.Scaled(s.GetUser(r.Id).AvatarUrl(AvatarSize(avatar)), avatar, list.Invalidate);
                         if (img != null) Blit(g, img, rect.X, rect.Y);
                         else using (var br = new SolidBrush(Theme.Placeholder)) g.FillRectangle(br, rect);
                         using (var pen = new Pen(Theme.Border)) g.DrawRectangle(pen, rect);
@@ -1067,17 +1071,17 @@ namespace Buzzcord
                     }
 
                 case Kind.AddAction:
-                    Blit(g, AddIcon(), x, b.Y + 4);
-                    DrawText(g, r.Text, fLink, Theme.Link, x + 22, b.Y + 5, b.Right - x - 26, 15);
+                    Blit(g, AddIcon(), x, b.Y + S(4));
+                    DrawText(g, r.Text, fLink, Theme.Link, x + S(22), b.Y + S(5), b.Right - x - S(26), S(15));
                     break;
 
                 case Kind.VoiceChannel:
                     {
                         bool here = VoiceManager.IsIn(s, r.Channel.Id);
                         var color = here ? Color.FromArgb(0x2E, 0xA0, 0x43) : Theme.Dim;
-                        VoiceBar.DrawSpeaker(g, new Rectangle(x + 2, b.Y + 4, 12, 12), color);
+                        VoiceBar.DrawSpeaker(g, new Rectangle(x + S(2), b.Y + S(4), S(12), S(12)), color);
                         string label = r.Channel.Name + (r.ShowGuild && r.Guild != null ? "  — " + r.Guild.Name : "");
-                        DrawText(g, label, here ? fNameBold : fName, here ? color : Theme.Dim, x + 18, b.Y + 3, b.Right - x - 22, 15);
+                        DrawText(g, label, here ? fNameBold : fName, here ? color : Theme.Dim, x + S(18), b.Y + S(3), b.Right - x - S(22), S(15));
                         break;
                     }
 
@@ -1085,20 +1089,20 @@ namespace Buzzcord
                     {
                         var call = VoiceManager.Current;
                         bool talking = call != null && VoiceManager.IsIn(s, r.Channel.Id) && call.IsSpeaking(r.Id);
-                        var rect = new Rectangle(x, b.Y + 2, 16, 16);
-                        var img = ImageCache.Scaled(s.GetUser(r.Id).AvatarUrl(64), 16, list.Invalidate);
+                        var rect = new Rectangle(x, b.Y + S(2), S(16), S(16));
+                        var img = ImageCache.Scaled(s.GetUser(r.Id).AvatarUrl(64), rect.Width, list.Invalidate);
                         if (img != null) Blit(g, img, rect.X, rect.Y);
                         else using (var br = new SolidBrush(Theme.Placeholder)) g.FillRectangle(br, rect);
-                        if (talking) using (var pen = new Pen(Color.FromArgb(0x2E, 0xC0, 0x4F), 2)) g.DrawRectangle(pen, rect.X - 1, rect.Y - 1, rect.Width + 1, rect.Height + 1);
+                        if (talking) using (var pen = new Pen(Color.FromArgb(0x2E, 0xC0, 0x4F), S(2))) g.DrawRectangle(pen, rect.X - 1, rect.Y - 1, rect.Width + 1, rect.Height + 1);
                         VoiceState vs;
                         string flags = "";
                         if (s.VoiceStates.TryGetValue(r.Id, out vs))
                             flags = vs.SelfDeaf || vs.Deaf ? "  (deafened)" : vs.SelfMute || vs.Mute ? "  (muted)" : vs.SelfStream ? "  (live)" : "";
-                        DrawText(g, s.NameOf(r.Id), talking ? fNameBold : fName, Theme.Text, x + 21, b.Y + 3, b.Right - x - 25, 15);
+                        DrawText(g, s.NameOf(r.Id), talking ? fNameBold : fName, Theme.Text, x + S(21), b.Y + S(3), b.Right - x - S(25), S(15));
                         if (flags.Length > 0)
                         {
                             int w = TextRenderer.MeasureText(s.NameOf(r.Id), talking ? fNameBold : fName, Size.Empty, MeasureFlags).Width;
-                            DrawText(g, flags, fSmall, Theme.SubText, x + 21 + w, b.Y + 4, b.Right - x - 25 - w, 14);
+                            DrawText(g, flags, fSmall, Theme.SubText, x + S(21) + w, b.Y + S(4), b.Right - x - S(25) - w, S(14));
                         }
                         break;
                     }
@@ -1112,7 +1116,7 @@ namespace Buzzcord
                         if (r.ShowGuild && r.Guild != null) label += "  — " + r.Guild.Name;
                         if (Favorites.IsFollowed(s, r.Channel.Id)) label += "  •"; // followed: alerts on every message
                         DrawText(g, label, unread ? fNameBold : fName,
-                            muted ? Theme.SubText : unread ? Theme.Text : Theme.Dim, x + 4, b.Y + 3, b.Right - x - 8, 15);
+                            muted ? Theme.SubText : unread ? Theme.Text : Theme.Dim, x + S(4), b.Y + S(3), b.Right - x - S(8), S(15));
                         break;
                     }
             }
@@ -1124,14 +1128,14 @@ namespace Buzzcord
         static List<KeyValuePair<Rectangle, string>> PendingLinks(Row r, Rectangle b)
         {
             var links = new List<KeyValuePair<Rectangle, string>>();
-            int x = b.X + 6 + r.Indent + 21, y = b.Y + 19;
+            int x = b.X + S(6 + r.Indent + 21), y = b.Y + S(19);
             var names = r.Text == "in" ? new[] { "accept", "ignore" } : new[] { "cancel" };
-            if (r.Text == "out") x += TextRenderer.MeasureText("Request sent", fSmall, Size.Empty, MeasureFlags).Width + 8;
+            if (r.Text == "out") x += TextRenderer.MeasureText("Request sent", fSmall, Size.Empty, MeasureFlags).Width + S(8);
             foreach (var n in names)
             {
                 var size = TextRenderer.MeasureText(n == "accept" ? "Accept" : n == "ignore" ? "Ignore" : "Cancel", fLink, Size.Empty, MeasureFlags);
-                links.Add(new KeyValuePair<Rectangle, string>(new Rectangle(x, y, size.Width, 14), n));
-                x += size.Width + 12;
+                links.Add(new KeyValuePair<Rectangle, string>(new Rectangle(x, y, size.Width, S(14)), n));
+                x += size.Width + S(12);
             }
             return links;
         }
@@ -1204,15 +1208,25 @@ namespace Buzzcord
 
         static Bitmap addIcon;
 
-        // A little smiley with a green plus, for "Add a Friend".
+        // Discord serves avatars and icons in powers of two; ask for one at least this big.
+        static int AvatarSize(int px)
+        {
+            int size = 32;
+            while (size < px && size < 256) size *= 2;
+            return size;
+        }
+
+        // A little smiley with a green plus, for "Add a Friend". Drawn at 16 px, then scaled.
         static Bitmap AddIcon()
         {
             if (addIcon != null) return addIcon;
-            addIcon = new Bitmap(16, 16);
+            int px = S(16);
+            addIcon = new Bitmap(px, px);
             using (var g = Graphics.FromImage(addIcon))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.DrawImage(Icons.Status("online", 14), new Rectangle(0, 0, 14, 14));
+                g.ScaleTransform(px / 16f, px / 16f);
+                g.DrawImage(Icons.Status("online", S(14)), new RectangleF(0, 0, 14, 14));
                 using (var br = new SolidBrush(Color.FromArgb(0x2E, 0x9D, 0x32)))
                 {
                     g.FillEllipse(br, 8, 8, 8, 8);
@@ -1244,7 +1258,7 @@ namespace Buzzcord
                 who = Session.NameOf(r.Id);
             }
             card.Set(who, activity);
-            card.Height = activity != null ? 92 : 0;
+            card.Height = activity != null ? S(92) : 0;
         }
 
         // ---- messages ----
@@ -1388,18 +1402,18 @@ namespace Buzzcord
             if (activity == null) return;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-            var frame = new Rectangle(6, 4, Width - 12, Height - 8);
+            var frame = new Rectangle(Dpi.S(6), Dpi.S(4), Width - Dpi.S(12), Height - Dpi.S(8));
             using (var br = new SolidBrush(Theme.Window)) g.FillRectangle(br, frame);
             using (var pen = new Pen(Icons.PurpleLight)) g.DrawRectangle(pen, frame);
 
-            var art = new Rectangle(12, 12, 64, 64);
+            var art = Dpi.R(12, 12, 64, 64);
             string large = LargeUrl() ?? iconUrl;
             var img = ImageCache.Peek(large);
             if (img != null) g.DrawImage(img, art);
             else
             {
                 using (var br = new SolidBrush(Icons.GroupBack)) g.FillRectangle(br, art);
-                using (var ef = new Font("Segoe UI Emoji", 22f)) using (var br = new SolidBrush(Theme.SubText)) g.DrawString("\U0001F3AE", ef, br, art.X + 10, art.Y + 12);
+                using (var ef = new Font("Segoe UI Emoji", 22f)) using (var br = new SolidBrush(Theme.SubText)) g.DrawString("\U0001F3AE", ef, br, art.X + Dpi.S(10), art.Y + Dpi.S(12));
                 if (large != null) ImageCache.Get(large, i => Invalidate());
             }
             var assets = activity.Obj("assets");
@@ -1407,7 +1421,7 @@ namespace Buzzcord
             if (small != null)
             {
                 var simg = ImageCache.Peek(small);
-                var sr = new Rectangle(art.Right - 20, art.Bottom - 20, 24, 24);
+                var sr = new Rectangle(art.Right - Dpi.S(20), art.Bottom - Dpi.S(20), Dpi.S(24), Dpi.S(24));
                 if (simg != null)
                 {
                     using (var path = new GraphicsPath())
@@ -1423,20 +1437,20 @@ namespace Buzzcord
                 else ImageCache.Get(small, i => Invalidate());
             }
 
-            int x = art.Right + 8;
-            float w = frame.Right - x - 4;
+            int x = art.Right + Dpi.S(8);
+            float w = frame.Right - x - Dpi.S(4);
             var fmt = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter };
             using (var bold = new Font("Tahoma", 8.25f, FontStyle.Bold))
             using (var normal = new Font("Tahoma", 7.75f))
             using (var purple = new SolidBrush(Icons.Purple))
             {
-                g.DrawString(Presence.Describe(activity), bold, purple, new RectangleF(x, 10, w, 15), fmt);
-                float y = 26;
+                g.DrawString(Presence.Describe(activity), bold, purple, new RectangleF(x, Dpi.S(10), w, Dpi.S(15)), fmt);
+                float y = Dpi.S(26);
                 foreach (var line in Lines())
                 {
-                    using (var br = new SolidBrush(Theme.Text)) g.DrawString(line, normal, br, new RectangleF(x, y, w, 14), fmt);
-                    y += 14;
-                    if (y > 70) break;
+                    using (var br = new SolidBrush(Theme.Text)) g.DrawString(line, normal, br, new RectangleF(x, y, w, Dpi.S(14)), fmt);
+                    y += Dpi.S(14);
+                    if (y > Dpi.S(70)) break;
                 }
             }
         }
@@ -1487,6 +1501,7 @@ namespace Buzzcord
                 var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Location = new Point(154, 62) };
                 var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Location = new Point(235, 62) };
                 f.Controls.AddRange(new Control[] { l, t, ok, cancel });
+                Dpi.Fit(f);
                 f.AcceptButton = ok;
                 Theme.Apply(f);
                 f.CancelButton = cancel;

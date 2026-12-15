@@ -39,13 +39,13 @@ namespace Buzzcord
             {
                 Icons.FillHeader(e.Graphics, header.ClientRectangle);
                 e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-                using (var logo = Icons.AppBitmap(44)) e.Graphics.DrawImage(logo, 12, 10);
+                using (var logo = Icons.AppBitmap(Dpi.S(44))) e.Graphics.DrawImage(logo, Dpi.S(12), Dpi.S(10), logo.Width, logo.Height);
                 using (var f = new Font("Arial", 15f, FontStyle.Bold | FontStyle.Italic))
                 using (var br = new SolidBrush(Icons.Purple))
-                    e.Graphics.DrawString("Buy me a coffee", f, br, 62, 8);
+                    e.Graphics.DrawString("Buy me a coffee", f, br, Dpi.S(62), Dpi.S(8));
                 using (var f = new Font("Tahoma", 8f))
                 using (var br = new SolidBrush(Theme.Dim))
-                    e.Graphics.DrawString("Thank you for keeping Buzzcord going!", f, br, 64, 38);
+                    e.Graphics.DrawString("Thank you for keeping Buzzcord going!", f, br, Dpi.S(64), Dpi.S(38));
             };
             var text = new Label
             {
@@ -66,6 +66,7 @@ namespace Buzzcord
             close.Click += (s, e) => Close();
             Controls.AddRange(new Control[] { text, paypal, gcash, bank, qr, hint, close });
             Controls.Add(header);
+            Dpi.Fit(this);
             CancelButton = close;
             FormClosed += (s, e) => { if (qr.Image != null) qr.Image.Dispose(); };
             Theme.Attach(this, null);
@@ -88,7 +89,7 @@ namespace Buzzcord
             qr.Visible = hint.Visible = true;
             hint.Text = caption;
             shown = name;
-            ClientSize = new Size(380, 516);
+            ClientSize = Dpi.S(380, 516);
             gcash.FlatStyle = from == gcash ? FlatStyle.Flat : FlatStyle.Standard;
             bank.FlatStyle = from == bank ? FlatStyle.Flat : FlatStyle.Standard;
         }
@@ -98,7 +99,7 @@ namespace Buzzcord
             shown = null;
             qr.Visible = hint.Visible = false;
             gcash.FlatStyle = bank.FlatStyle = FlatStyle.Standard;
-            ClientSize = new Size(380, 236);
+            ClientSize = Dpi.S(380, 236);
         }
 
         public static Image LoadQr(string name)

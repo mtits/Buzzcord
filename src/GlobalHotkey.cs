@@ -229,6 +229,7 @@ namespace Buzzcord
             on.CheckedChanged += (s, e) => box.Enabled = on.Checked;
             box.Enabled = on.Checked;
             Controls.AddRange(new Control[] { on, label, box, note, ok, cancel });
+            Dpi.Fit(this);
             CancelButton = cancel;
             Theme.Apply(this);
         }

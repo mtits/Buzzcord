@@ -103,6 +103,7 @@ namespace Buzzcord
                 GroupOrder.Save(order);
             };
             Controls.AddRange(new Control[] { note, list, up, down, reset, ok, cancel });
+            Dpi.Fit(this);
             AcceptButton = ok;
             CancelButton = cancel;
             Theme.Attach(this, null);

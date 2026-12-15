@@ -26,6 +26,9 @@ namespace Buzzcord
             bool live = Array.IndexOf(args, "--live") >= 0;
             int ui = Array.IndexOf(args, "--ui");
             string uiDir = ui >= 0 && ui + 1 < args.Length ? args[ui + 1] : null;
+            // --dpi: render as a system-DPI-aware app on this screen (150% on a 4K monitor, say).
+            bool dpi = Array.IndexOf(args, "--dpi") >= 0;
+            if (dpi) Dpi.ForTest(true);
 
             Check("JSON round trip", JsonRoundTrip);
             Check("Message HTML escapes and formats", MarkupTest);
@@ -93,6 +96,7 @@ namespace Buzzcord
                 Check("Updates: GitHub's latest release", UpdateLiveTest);
             }
             if (uiDir != null) Check("Render windows", () => RenderUi(uiDir));
+            if (dpi) Dpi.ForTest(false);
 
             report.AppendLine(failures == 0 ? "ALL PASSED" : failures + " FAILED");
             File.WriteAllText(reportPath, report.ToString());
@@ -1315,7 +1319,7 @@ namespace Buzzcord
             Favorites.SetPinned(s, "911", true);
             Favorites.SetFollowed(s, "911", true);
             Settings.Set("Collapsed." + s.TokenKey, "Offline|guilds|open:900");   // show the server's channels, voice included
-            var list = new BuddyListForm(s, app) { StartPosition = FormStartPosition.Manual, Location = new Point(40, 40), Size = new Size(280, 620) };
+            var list = new BuddyListForm(s, app) { StartPosition = FormStartPosition.Manual, Location = new Point(40, 40), Size = Dpi.S(280, 620) };
             list.Show();
             Pump(2500);
             Capture(list, Path.Combine(dir, "buddylist.png"));
@@ -1327,10 +1331,10 @@ namespace Buzzcord
             VoiceManager.SetForTest(call);
             Pump(1500);
             Capture(list, Path.Combine(dir, "buddylist-voice.png"));
-            list.Height = 980;   // tall enough to show the server's channels, voice included
+            list.Height = Dpi.S(980);   // tall enough to show the server's channels, voice included
             Pump(800);
             Capture(list, Path.Combine(dir, "buddylist-servers.png"));
-            list.Height = 620;
+            list.Height = Dpi.S(620);
             IncomingCallForm.Open(list, s, "500", false);
             Pump(1200);
             foreach (Form f in Application.OpenForms) if (f is IncomingCallForm) { Capture(f, Path.Combine(dir, "incoming-call.png")); f.Close(); break; }

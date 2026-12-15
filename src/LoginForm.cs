@@ -34,12 +34,12 @@ namespace Buzzcord
             header.Paint += (s, e) =>
             {
                 Icons.FillHeader(e.Graphics, header.ClientRectangle);
-                using (var logo = Icons.AppBitmap(44)) e.Graphics.DrawImage(logo, 12, 10);
+                using (var logo = Icons.AppBitmap(Dpi.S(44))) e.Graphics.DrawImage(logo, Dpi.S(12), Dpi.S(10), logo.Width, logo.Height);
                 using (var f = new Font("Arial", 15f, FontStyle.Bold | FontStyle.Italic))
                 using (var br = new SolidBrush(Icons.Purple))
-                    e.Graphics.DrawString("Buzzcord", f, br, 62, 10);
+                    e.Graphics.DrawString("Buzzcord", f, br, Dpi.S(62), Dpi.S(10));
                 using (var f = new Font("Tahoma", 8f))
-                    using (var br = new SolidBrush(Theme.Dim)) e.Graphics.DrawString("messenger for Discord", f, br, 64, 38);
+                    using (var br = new SolidBrush(Theme.Dim)) e.Graphics.DrawString("messenger for Discord", f, br, Dpi.S(64), Dpi.S(38));
             };
             Controls.Add(header);
 
@@ -73,6 +73,7 @@ namespace Buzzcord
             tokenOk.Click += async (s, e) => await TryToken(tokenBox.Text.Trim().Trim('"'));
             Controls.Add(tokenOk);
             AcceptButton = tokenOk;
+            Dpi.Fit(this);
 
             Shown += (s, e) => StartQr();
             FormClosed += (s, e) => { if (auth != null) auth.Dispose(); };
@@ -101,7 +102,7 @@ namespace Buzzcord
             {
                 if (me != auth) return;
                 var code = QrCode.Encode(url);
-                int scale = Math.Max(2, 224 / (code.Size + 8));
+                int scale = Math.Max(2, Dpi.S(224) / (code.Size + 8));
                 qr.Image = code.ToBitmap(scale, 4);
                 status.Text = "Waiting for you to scan...";
             });
@@ -111,8 +112,9 @@ namespace Buzzcord
                 status.Text = "Hi " + name + "! Confirm the login on your phone.";
                 ImageCache.Get(avatar, img =>
                 {
-                    var bmp = new Bitmap(128, 128);
-                    using (var g = Graphics.FromImage(bmp)) g.DrawImage(img, 0, 0, 128, 128);
+                    int px = Dpi.S(128);
+                    var bmp = new Bitmap(px, px);
+                    using (var g = Graphics.FromImage(bmp)) g.DrawImage(img, 0, 0, px, px);
                     qr.Image = bmp;
                 });
             });

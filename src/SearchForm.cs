@@ -33,9 +33,6 @@ namespace Buzzcord
             BackColor = Icons.Panel;
             ClientSize = new Size(520, 560);
             StartPosition = FormStartPosition.Manual;
-            Location = new Point(owner.Right - 40, owner.Top + 20);
-            if (!Screen.FromControl(owner).WorkingArea.Contains(new Rectangle(Location, Size))) StartPosition = FormStartPosition.CenterScreen;
-
             var top = new Panel { Dock = DockStyle.Top, Height = 34, Padding = new Padding(6, 6, 6, 4) };
             var go = new Button { Text = "Search", Dock = DockStyle.Right, Width = 70 };
             go.Click += (o, e) => Start();
@@ -59,6 +56,9 @@ namespace Buzzcord
             Controls.Add(host);
             Controls.Add(status);
             Controls.Add(top);
+            Dpi.Fit(this);
+            Location = new Point(owner.Right - Dpi.S(40), owner.Top + Dpi.S(20));
+            if (!Screen.FromControl(owner).WorkingArea.Contains(new Rectangle(Location, Size))) StartPosition = FormStartPosition.CenterScreen;
             web.DocumentText = MessageHtml.Page;
             Theme.Attach(this, () => Script("setTheme", Theme.ChatCss()));
             status.Text = "Type something and press Enter.";

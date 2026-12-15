@@ -67,7 +67,7 @@ namespace Buzzcord
                 return SelfTest.Run(selfTest, args);
             }
 
-            Native.TryPerMonitorDpi();
+            Native.TrySystemDpi();
             Native.TuneBrowserEngine();
             Shortcuts.SetAppIdentity();
             Application.EnableVisualStyles();
@@ -184,7 +184,7 @@ namespace Buzzcord
 
             Theme.Init();
             Notifier.App = this;
-            tray.Icon = Icons.AppIcon(16);
+            tray.Icon = Icons.AppIcon(SystemInformation.SmallIconSize.Width);   // 24 px at 150%, drawn sharp
             tray.Text = "Buzzcord";
             tray.Visible = true;
             tray.DoubleClick += (s, e) => ShowAll();
@@ -192,6 +192,7 @@ namespace Buzzcord
             badgeTimer.Tick += (s, e) => UpdateBadge();
             badgeTimer.Start();
             var menu = new ContextMenuStrip();
+            Dpi.Icons(menu);
             menu.Opening += (s, e) =>
             {
                 menu.Items.Clear();
@@ -199,7 +200,7 @@ namespace Buzzcord
                 {
                     var win = w;
                     string name = win.Session.Me != null ? win.Session.Me.DisplayName : "Signing in...";
-                    menu.Items.Add(name, Icons.Status(win.Session.Status, 16), (a, b) => ShowWindow(win));
+                    menu.Items.Add(name, Icons.Status(win.Session.Status, Dpi.S(16)), (a, b) => ShowWindow(win));
                 }
                 menu.Items.Add(new ToolStripSeparator());
                 var hk = GlobalHotkey.Saved;
@@ -479,7 +480,7 @@ namespace Buzzcord
             if (total == lastUnread) return;
             lastUnread = total;
             var old = tray.Icon;
-            tray.Icon = Icons.AppIcon(16, total > 0);
+            tray.Icon = Icons.AppIcon(SystemInformation.SmallIconSize.Width, total > 0);
             tray.Text = total > 0 ? "Buzzcord - " + total + " unread" : "Buzzcord";
             if (old != null) old.Dispose();
         }

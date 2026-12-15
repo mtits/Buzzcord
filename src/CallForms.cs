@@ -42,9 +42,6 @@ namespace Buzzcord
             ClientSize = new Size(300, 126);
             Font = new Font("Tahoma", 8.25f);
             BackColor = Theme.Window;
-            var wa = Screen.PrimaryScreen.WorkingArea;
-            Location = new Point(wa.Right - Width - 16, wa.Bottom - Height - 16);
-
             var answer = new Button { Text = "Answer", Size = new Size(88, 30), Location = new Point(110, 86), BackColor = Color.FromArgb(0x2E, 0xA0, 0x43), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Font = new Font("Tahoma", 9f, FontStyle.Bold) };
             var ignore = new Button { Text = "Ignore", Size = new Size(88, 30), Location = new Point(204, 86), BackColor = Color.FromArgb(0xC8, 0x3A, 0x3A), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Font = new Font("Tahoma", 9f, FontStyle.Bold) };
             answer.FlatAppearance.BorderSize = ignore.FlatAppearance.BorderSize = 0;
@@ -63,6 +60,9 @@ namespace Buzzcord
             };
             Controls.Add(answer);
             Controls.Add(ignore);
+            Dpi.Fit(this);
+            var wa = Screen.PrimaryScreen.WorkingArea;
+            Location = new Point(wa.Right - Width - Dpi.S(16), wa.Bottom - Height - Dpi.S(16));
             AcceptButton = answer;
 
             Action<string> onCall = cid => { if (cid == channel.Id && !session.IsRingingMe(cid) && !IsDisposed) Close(); };
@@ -87,18 +87,18 @@ namespace Buzzcord
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            var top = new Rectangle(0, 0, ClientSize.Width, 78);
+            var top = new Rectangle(0, 0, ClientSize.Width, Dpi.S(78));
             Icons.FillHeader(g, top);
-            var avatar = new Rectangle(12, 12, 54, 54);
-            var img = Caller != null ? ImageCache.Scaled(session.GetUser(Caller).AvatarUrl(128), 54, Invalidate) : null;
+            var avatar = Dpi.R(12, 12, 54, 54);
+            var img = Caller != null ? ImageCache.Scaled(session.GetUser(Caller).AvatarUrl(128), avatar.Width, Invalidate) : null;
             if (img != null) g.DrawImage(img, avatar);
             else using (var br = new SolidBrush(Theme.Placeholder)) g.FillRectangle(br, avatar);
             using (var pen = new Pen(Color.FromArgb(0xB0, 0x90, 0x20))) g.DrawRectangle(pen, avatar);
-            VoiceBar.DrawSpeaker(g, new Rectangle(78, 16, 16, 16), Color.FromArgb(0x2E, 0xA0, 0x43));
+            VoiceBar.DrawSpeaker(g, Dpi.R(78, 16, 16, 16), Color.FromArgb(0x2E, 0xA0, 0x43));
             using (var bold = new Font("Arial", 11f, FontStyle.Bold))
-                TextRenderer.DrawText(g, session.ChannelTitle(channel), bold, new Rectangle(98, 14, ClientSize.Width - 106, 20), Theme.Text, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-            TextRenderer.DrawText(g, channel.IsGroup ? "Your group is calling..." : "is calling you...", Font, new Rectangle(78, 40, ClientSize.Width - 86, 16), Theme.SubText, TextFormatFlags.NoPrefix);
-            TextRenderer.DrawText(g, "Voice call", Font, new Rectangle(12, 94, 90, 16), Theme.SubText, TextFormatFlags.NoPrefix);
+                TextRenderer.DrawText(g, session.ChannelTitle(channel), bold, new Rectangle(Dpi.S(98), Dpi.S(14), ClientSize.Width - Dpi.S(106), Dpi.S(20)), Theme.Text, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, channel.IsGroup ? "Your group is calling..." : "is calling you...", Font, new Rectangle(Dpi.S(78), Dpi.S(40), ClientSize.Width - Dpi.S(86), Dpi.S(16)), Theme.SubText, TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, "Voice call", Font, Dpi.R(12, 94, 90, 16), Theme.SubText, TextFormatFlags.NoPrefix);
         }
     }
 
@@ -175,7 +175,7 @@ namespace Buzzcord
             CancelButton = cancel;
             Controls.Add(flow);
             Controls.Add(buttons);
-
+            Dpi.Fit(this);
             sensitivity.ValueChanged += (o, e) => { UpdateLabels(); if (tester != null) tester.SensitivityDb = sensitivity.Value; };
             gain.ValueChanged += (o, e) => { UpdateLabels(); if (tester != null) tester.InputGain = gain.Value / 100f; };
             vad.CheckedChanged += (o, e) => UpdateLabels();
@@ -238,7 +238,7 @@ namespace Buzzcord
             bool loud = level > sensitivity.Value;
             using (var br = new SolidBrush(loud ? Color.FromArgb(0x2E, 0xC0, 0x4F) : Color.FromArgb(0xC0, 0x8A, 0x10))) g.FillRectangle(br, 0, 0, (int)(b.Width * frac), b.Height);
             int mark = (int)(b.Width * (sensitivity.Value + 80) / 80f);
-            using (var pen = new Pen(Theme.Text, 2)) g.DrawLine(pen, mark, 0, mark, b.Height);
+            using (var pen = new Pen(Theme.Text, Dpi.S(2))) g.DrawLine(pen, mark, 0, mark, b.Height);
         }
 
         void ToggleTest()

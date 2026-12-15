@@ -61,9 +61,6 @@ namespace Buzzcord
             web.IsWebBrowserContextMenuEnabled = true;
             web.Navigating += Navigating;
             web.NewWindow += (o, e) => e.Cancel = true;
-
-            BuildButtons();
-
             var statusBar = new Panel { Dock = DockStyle.Bottom, Height = 20, Padding = new Padding(8, 0, 8, 0) };
             statusBar.Controls.Add(status);
 
@@ -74,6 +71,8 @@ namespace Buzzcord
             Controls.Add(host);
             Controls.Add(statusBar);
             Controls.Add(buttons);
+            Dpi.Fit(this);
+            BuildButtons();
 
             html = Render();
             Shown += (o, e) => { web.DocumentText = html; FetchProfile(); };
@@ -156,7 +155,7 @@ namespace Buzzcord
 
         static Button Btn(string text, Action click)
         {
-            var b = new Button { Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(4, 0, 4, 0) };
+            var b = new Button { Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = Dpi.Pad(4, 0, 4, 0), Margin = Dpi.Pad(3) };
             b.Click += (o, e) => click();
             return b;
         }

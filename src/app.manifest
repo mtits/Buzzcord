@@ -17,8 +17,9 @@
   </compatibility>
   <asmv3:application>
     <asmv3:windowsSettings>
-      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
-      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2, PerMonitor</dpiAwareness>
+      <!-- System DPI aware: Buzzcord scales its layout to the main screen's setting (Dpi.cs);
+           Windows scales the window on a monitor set differently. -->
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true</dpiAware>
     </asmv3:windowsSettings>
   </asmv3:application>
   <dependency>

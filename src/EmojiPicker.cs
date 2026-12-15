@@ -23,7 +23,8 @@ namespace Buzzcord
             public string Tip { get { return Name != null ? ":" + Name + ":" : null; } }
         }
 
-        const int Cell = 36, Glyph = 26, Cols = 8, Pad = 6;
+        const int Cols = 8;
+        static readonly int Cell = Dpi.S(36), Glyph = Dpi.S(26), Pad = Dpi.S(6);
         readonly List<Item> items = new List<Item>();
         readonly Grid grid;
         readonly Action<Item> picked;
@@ -65,7 +66,7 @@ namespace Buzzcord
                 this.owner = owner;
                 this.unicode = unicode;
                 SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-                header = owner.items.Count > unicode ? 22 : 0;
+                header = owner.items.Count > unicode ? Dpi.S(22) : 0;
                 int rows1 = (unicode + Cols - 1) / Cols, rows2 = (owner.items.Count - unicode + Cols - 1) / Cols;
                 Size = new Size(Pad * 2 + Cols * Cell, Pad * 2 + (rows1 + rows2) * Cell + header);
                 BackColor = Theme.Window;
@@ -118,19 +119,19 @@ namespace Buzzcord
                 g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
                 if (header > 0)
                 {
-                    int y = CellRect(unicode).Top - header + 4;
-                    TextRenderer.DrawText(g, "THIS SERVER", new Font("Tahoma", 7f, FontStyle.Bold), new Point(Pad + 4, y), Theme.SubText);
+                    int y = CellRect(unicode).Top - header + Dpi.S(4);
+                    TextRenderer.DrawText(g, "THIS SERVER", new Font("Tahoma", 7f, FontStyle.Bold), new Point(Pad + Dpi.S(4), y), Theme.SubText);
                 }
                 for (int i = 0; i < owner.items.Count; i++)
                 {
                     var r = CellRect(i);
                     if (i == hover)
                         using (var br = new SolidBrush(Theme.Hover))
-                        using (var path = Rounded(Rectangle.Inflate(r, -2, -2), 8))
+                        using (var path = Rounded(Rectangle.Inflate(r, -Dpi.S(2), -Dpi.S(2)), Dpi.S(8)))
                             g.FillPath(br, path);
                     var it = owner.items[i];
                     var glyph = new Rectangle(r.X + (Cell - Glyph) / 2, r.Y + (Cell - Glyph) / 2, Glyph, Glyph);
-                    if (i == hover) glyph.Inflate(2, 2);   // a little pop on hover
+                    if (i == hover) glyph.Inflate(Dpi.S(2), Dpi.S(2));   // a little pop on hover
                     Image img = it.Text != null ? (Image)Emoji.Get(it.Text, 48)
                         : ImageCache.Peek("https://cdn.discordapp.com/emojis/" + it.Id + ".png?size=48");
                     if (img != null) g.DrawImage(img, glyph);

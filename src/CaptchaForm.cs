@@ -74,6 +74,7 @@ namespace Buzzcord
             host.Controls.Add(border);
             Controls.Add(host);
             Controls.Add(note);
+            Dpi.Fit(this);
 
             Shown += async (o, e) => await Start();
             FormClosed += (o, e) => result.TrySetResult(null);

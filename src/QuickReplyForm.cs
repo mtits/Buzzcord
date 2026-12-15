@@ -40,10 +40,10 @@ namespace Buzzcord
             header.Paint += (s, e) =>
             {
                 Icons.FillHeader(e.Graphics, header.ClientRectangle);
-                e.Graphics.DrawImage(Icons.Status("online", 16), 6, 5, 16, 16);
+                e.Graphics.DrawImage(Icons.Status("online", Dpi.S(16)), Dpi.R(6, 5, 16, 16));
                 var fmt = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter };
                 using (var f = new Font("Tahoma", 8.25f, FontStyle.Bold))
-                    e.Graphics.DrawString((account != null ? "[" + account + "] " : "") + title, f, Brushes.Black, new RectangleF(26, 6, header.Width - 52, 16), fmt);
+                    e.Graphics.DrawString((account != null ? "[" + account + "] " : "") + title, f, Brushes.Black, new RectangleF(Dpi.S(26), Dpi.S(6), header.Width - Dpi.S(52), Dpi.S(16)), fmt);
             };
             header.Click += (s, e) => OpenChat();
             var close = new Label { Text = "×", Font = new Font("Arial", 11f, FontStyle.Bold), AutoSize = false, Size = new Size(22, 24), Dock = DockStyle.Right, TextAlign = ContentAlignment.MiddleCenter, Cursor = Cursors.Hand, BackColor = Color.Transparent };
@@ -83,6 +83,8 @@ namespace Buzzcord
             Controls.Add(buttons);
             Controls.Add(message);
             Controls.Add(header);
+            Dpi.Fit(this);
+            Padding = new Padding(1);   // the 1 px border stays 1 px
             Theme.Apply(this);
 
             // Stays while you're pointing at it or typing; otherwise goes after 12 seconds.
@@ -133,12 +135,12 @@ namespace Buzzcord
         static void Arrange()
         {
             var wa = Screen.PrimaryScreen.WorkingArea;
-            int y = wa.Bottom - 8;
+            int y = wa.Bottom - Dpi.S(8);
             foreach (var f in open)
             {
                 y -= f.Height;
-                f.Location = new Point(wa.Right - f.Width - 8, y);
-                y -= 6;
+                f.Location = new Point(wa.Right - f.Width - Dpi.S(8), y);
+                y -= Dpi.S(6);
             }
         }
 

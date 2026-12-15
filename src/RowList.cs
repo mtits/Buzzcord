@@ -17,7 +17,7 @@ namespace Buzzcord
         List<int> tops = new List<int>();
         int total, offset, target, selected = -1, hover = -1;
 
-        public Func<object, int> RowHeight = r => 20;
+        public Func<object, int> RowHeight = r => Dpi.S(20);
         public Func<object, string> RowKey = r => null;
         public event DrawRowHandler DrawRow;
         public event Action<object, MouseEventArgs> RowClick;
@@ -75,7 +75,7 @@ namespace Buzzcord
             if (!need) { offset = target = 0; return; }
             bar.Minimum = 0;
             bar.LargeChange = Math.Max(1, view);
-            bar.SmallChange = 20;
+            bar.SmallChange = Dpi.S(20);
             bar.Maximum = total - 1;
             offset = Clamp(offset);
             target = Clamp(target);
@@ -193,7 +193,7 @@ namespace Buzzcord
         {
             base.OnMouseWheel(e);
             // About three rows per notch, eased.
-            ScrollTo(target - e.Delta * 60 / 120 * SystemInformation.MouseWheelScrollLines / 3, true);
+            ScrollTo(target - e.Delta * Dpi.S(60) / 120 * SystemInformation.MouseWheelScrollLines / 3, true);
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -242,7 +242,7 @@ namespace Buzzcord
         {
             base.OnKeyDown(e);
             if (rows.Count == 0) return;
-            int page = Math.Max(1, ClientSize.Height / 24);
+            int page = Math.Max(1, ClientSize.Height / Dpi.S(24));
             switch (e.KeyCode)
             {
                 case Keys.Up: Select(Math.Max(0, selected - 1)); break;

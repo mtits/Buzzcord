@@ -224,6 +224,7 @@ namespace Buzzcord
             body.Controls.Add(search);
             Controls.Add(body);
             Controls.Add(buttons);
+            Dpi.Fit(this);
             Native.SetCueBanner(search, "Search games...");
 
             search.TextChanged += (o, e) =>
