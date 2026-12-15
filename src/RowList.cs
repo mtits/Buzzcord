@@ -17,7 +17,7 @@ namespace Buzzcord
         List<int> tops = new List<int>();
         int total, offset, target, selected = -1, hover = -1;
 
-        public Func<object, int> RowHeight = r => 20;
+        public Func<object, int> RowHeight = r => Dpi.S(20);
         public Func<object, string> RowKey = r => null;
         public event DrawRowHandler DrawRow;
         public event Action<object, MouseEventArgs> RowClick;
@@ -75,7 +75,7 @@ namespace Buzzcord
             if (!need) { offset = target = 0; return; }
             bar.Minimum = 0;
             bar.LargeChange = Math.Max(1, view);
-            bar.SmallChange = 20;
+            bar.SmallChange = Dpi.S(20);
             bar.Maximum = total - 1;
             offset = Clamp(offset);
             target = Clamp(target);
@@ -152,6 +152,15 @@ namespace Buzzcord
             return -1;
         }
 
+        // Moves the selection by delta rows (0 selects the first row if none is), e.g. from a
+        // search box above the list.
+        public void MoveSelection(int delta)
+        {
+            if (rows.Count == 0) return;
+            int i = selected < 0 ? (delta < 0 ? rows.Count - 1 : 0) : Math.Max(0, Math.Min(rows.Count - 1, selected + delta));
+            Select(i);
+        }
+
         void Select(int i)
         {
             if (i == selected || i < -1 || i >= rows.Count) return;
@@ -193,7 +202,7 @@ namespace Buzzcord
         {
             base.OnMouseWheel(e);
             // About three rows per notch, eased.
-            ScrollTo(target - e.Delta * 60 / 120 * SystemInformation.MouseWheelScrollLines / 3, true);
+            ScrollTo(target - e.Delta * Dpi.S(60) / 120 * SystemInformation.MouseWheelScrollLines / 3, true);
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -242,7 +251,7 @@ namespace Buzzcord
         {
             base.OnKeyDown(e);
             if (rows.Count == 0) return;
-            int page = Math.Max(1, ClientSize.Height / 24);
+            int page = Math.Max(1, ClientSize.Height / Dpi.S(24));
             switch (e.KeyCode)
             {
                 case Keys.Up: Select(Math.Max(0, selected - 1)); break;

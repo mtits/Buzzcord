@@ -44,7 +44,7 @@ namespace Buzzcord
             this.app = app;
             Text = "Unread Messages";
             Icon = Icons.AppIcon(32);
-            Font = new Font("Tahoma", 8.25f);
+            Font = Dpi.F("Tahoma", 8.25f);
             Size = new Size(480, 540);
             MinimumSize = new Size(360, 260);
             StartPosition = FormStartPosition.CenterScreen;
@@ -55,13 +55,16 @@ namespace Buzzcord
             markAll.Anchor = AnchorStyles.Right | AnchorStyles.Top;
             footer.Controls.Add(total);
             footer.Controls.Add(markAll);
-            footer.Resize += (s, e) => markAll.Location = new Point(footer.Width - markAll.Width - 10, 7);
+            Action placeMarkAll = () => markAll.Location = new Point(footer.Width - markAll.Width - S(10), (footer.Height - markAll.Height) / 2);
+            footer.Resize += (s, e) => placeMarkAll();
             markAll.Click += (s, e) => MarkAll();
 
             rows.BackColor = Theme.Window;
             rows.Resize += (s, e) => { foreach (Control c in rows.Controls) c.Width = RowWidth; };
             Controls.Add(rows);
             Controls.Add(footer);
+            Dpi.Fit(this);
+            placeMarkAll();
             refresh.Tick += (s, e) => Rebuild(false);
             refresh.Start();
             KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) Close(); };
@@ -69,7 +72,9 @@ namespace Buzzcord
             Theme.Apply(this);
         }
 
-        int RowWidth { get { return Math.Max(200, rows.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 2); } } // never wide enough to need a sideways scrollbar
+        int RowWidth { get { return Math.Max(S(200), rows.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 2); } } // never wide enough to need a sideways scrollbar
+
+        static int S(int px) { return Dpi.S(px); }
 
         static string Key(Session s, string channelId) { return s.TokenKey + "/" + channelId; }
 
@@ -108,14 +113,14 @@ namespace Buzzcord
                     rows.Controls.Add(new Label
                     {
                         Text = (w.Session.Me != null ? w.Session.Me.DisplayName : "Account") + " (" + n + ")",
-                        Font = new Font("Tahoma", 8.25f, FontStyle.Bold), ForeColor = Theme.Accent, BackColor = Theme.GroupBack,
-                        AutoSize = false, Width = RowWidth, Height = 22, Padding = new Padding(8, 4, 0, 0), Margin = new Padding(0)
+                        Font = Dpi.F("Tahoma", 8.25f, FontStyle.Bold), ForeColor = Theme.Accent, BackColor = Theme.GroupBack,
+                        AutoSize = false, Width = RowWidth, Height = S(22), Padding = Dpi.Pad(8, 4, 0, 0), Margin = new Padding(0)
                     });
                 }
                 foreach (var e in entries) rows.Controls.Add(MakeRow(w, e.Key, e.Value));
             }
             if (sum == 0)
-                rows.Controls.Add(new Label { Text = "Nothing unread.", ForeColor = Theme.SubText, AutoSize = false, Width = RowWidth, Height = 60, TextAlign = ContentAlignment.MiddleCenter, Margin = new Padding(0) });
+                rows.Controls.Add(new Label { Text = "Nothing unread.", ForeColor = Theme.SubText, AutoSize = false, Width = RowWidth, Height = S(60), TextAlign = ContentAlignment.MiddleCenter, Margin = new Padding(0) });
             rows.ResumeLayout();
             LoadMissing();
         }
@@ -128,40 +133,40 @@ namespace Buzzcord
             details.TryGetValue(key, out d);
             var c = s.FindChannel(channelId);
 
-            var row = new Panel { Width = RowWidth, Margin = new Padding(0), Padding = new Padding(10, 6, 10, 6), BackColor = Theme.Window };
-            int y = 6;
-            var title = new Label { Text = TitleOf(s, c, d), Font = new Font("Tahoma", 9f, FontStyle.Bold), ForeColor = Theme.Text, AutoSize = false, AutoEllipsis = true, Location = new Point(10, y), Height = 18 };
-            var badge = new Label { Text = count.ToString(), Font = new Font("Tahoma", 7.5f, FontStyle.Bold), ForeColor = Color.White, BackColor = Color.FromArgb(0xD8, 0x2C, 0x2C), AutoSize = true, Padding = new Padding(3, 0, 3, 0) };
+            var row = new Panel { Width = RowWidth, Margin = new Padding(0), Padding = Dpi.Pad(10, 6, 10, 6), BackColor = Theme.Window };
+            int y = S(6);
+            var title = new Label { Text = TitleOf(s, c, d), Font = Dpi.F("Tahoma", 9f, FontStyle.Bold), ForeColor = Theme.Text, AutoSize = false, AutoEllipsis = true, Location = new Point(S(10), y), Height = S(18) };
+            var badge = new Label { Text = count.ToString(), Font = Dpi.F("Tahoma", 7.5f, FontStyle.Bold), ForeColor = Color.White, BackColor = Color.FromArgb(0xD8, 0x2C, 0x2C), AutoSize = true, Padding = Dpi.Pad(3, 0, 3, 0) };
             var when = new Label { Text = When(c != null && c.LastMessageId != null ? c.LastMessageId : d != null ? d.LastId : null), ForeColor = Theme.SubText, AutoSize = true };
             row.Controls.AddRange(new Control[] { title, badge, when });
-            y += 20;
-            row.Controls.Add(new Label { Text = KindOf(s, c, count), ForeColor = Theme.SubText, AutoSize = true, Location = new Point(10, y) });
-            y += 16;
+            y += S(20);
+            row.Controls.Add(new Label { Text = KindOf(s, c, count), ForeColor = Theme.SubText, AutoSize = true, Location = new Point(S(10), y) });
+            y += S(16);
             var lines = d == null ? new List<string> { "Loading..." } : d.Problem != null ? new List<string> { d.Problem } : d.Previews;
             foreach (var line in lines)
             {
-                row.Controls.Add(new Label { Text = line, ForeColor = d == null || d.Problem != null ? Theme.SubText : Theme.Text, AutoSize = false, AutoEllipsis = true, Location = new Point(10, y), Height = 16, Width = RowWidth - 24, Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right, UseMnemonic = false });
-                y += 16;
+                row.Controls.Add(new Label { Text = line, ForeColor = d == null || d.Problem != null ? Theme.SubText : Theme.Text, AutoSize = false, AutoEllipsis = true, Location = new Point(S(10), y), Height = S(16), Width = RowWidth - S(24), Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right, UseMnemonic = false });
+                y += S(16);
             }
-            y += 4;
-            int bx = 10;
+            y += S(4);
+            int bx = S(10);
             if (c != null)
             {
                 var openButton = new Button { Text = "Open", AutoSize = true, Location = new Point(bx, y) };
                 openButton.Click += (o, e) => { w.OpenChatById(channelId); };
                 row.Controls.Add(openButton);
-                bx += openButton.PreferredSize.Width + 6;
+                bx += openButton.PreferredSize.Width + S(6);
             }
             var read = new Button { Text = "Mark as Read", AutoSize = true, Location = new Point(bx, y) };
             read.Click += (o, e) => MarkRead(s, channelId);
             row.Controls.Add(read);
-            row.Height = y + read.PreferredSize.Height + 8;
+            row.Height = y + read.PreferredSize.Height + S(8);
 
             Action layout = () =>
             {
-                when.Location = new Point(row.Width - when.PreferredWidth - 10, 8);
-                title.Width = Math.Max(40, Math.Min(title.PreferredWidth, when.Left - badge.PreferredSize.Width - 24));
-                badge.Location = new Point(title.Right + 4, 9);
+                when.Location = new Point(row.Width - when.PreferredWidth - S(10), S(8));
+                title.Width = Math.Max(S(40), Math.Min(title.PreferredWidth, when.Left - badge.PreferredSize.Width - S(24)));
+                badge.Location = new Point(title.Right + S(4), S(9));
             };
             row.Resize += (o, e) => layout();
             layout();

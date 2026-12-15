@@ -15,7 +15,7 @@ namespace Buzzcord
 
         readonly Session s;
         readonly Channel channel;
-        readonly TextBox box = new TextBox { Dock = DockStyle.Fill, Font = new Font("Arial", 10f) };
+        readonly TextBox box = new TextBox { Dock = DockStyle.Fill, Font = Dpi.F("Arial", 10f) };
         readonly CheckBox wholeServer = new CheckBox { Text = "Whole server", AutoSize = true, Dock = DockStyle.Right };
         readonly WebBrowser web = new WebBrowser { Dock = DockStyle.Fill };
         readonly Label status = new Label { Dock = DockStyle.Bottom, Height = 20, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Color.DimGray, Padding = new Padding(6, 0, 0, 0) };
@@ -29,13 +29,10 @@ namespace Buzzcord
             this.channel = channel;
             Text = "Search " + s.ChannelTitle(channel);
             Icon = Icons.AppIcon(32);
-            Font = new Font("Tahoma", 8.25f);
+            Font = Dpi.F("Tahoma", 8.25f);
             BackColor = Icons.Panel;
             ClientSize = new Size(520, 560);
             StartPosition = FormStartPosition.Manual;
-            Location = new Point(owner.Right - 40, owner.Top + 20);
-            if (!Screen.FromControl(owner).WorkingArea.Contains(new Rectangle(Location, Size))) StartPosition = FormStartPosition.CenterScreen;
-
             var top = new Panel { Dock = DockStyle.Top, Height = 34, Padding = new Padding(6, 6, 6, 4) };
             var go = new Button { Text = "Search", Dock = DockStyle.Right, Width = 70 };
             go.Click += (o, e) => Start();
@@ -59,6 +56,9 @@ namespace Buzzcord
             Controls.Add(host);
             Controls.Add(status);
             Controls.Add(top);
+            Dpi.Fit(this);
+            Location = new Point(owner.Right - Dpi.S(40), owner.Top + Dpi.S(20));
+            if (!Screen.FromControl(owner).WorkingArea.Contains(new Rectangle(Location, Size))) StartPosition = FormStartPosition.CenterScreen;
             web.DocumentText = MessageHtml.Page;
             Theme.Attach(this, () => Script("setTheme", Theme.ChatCss()));
             status.Text = "Type something and press Enter.";

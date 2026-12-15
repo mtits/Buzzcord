@@ -5,9 +5,10 @@
 # A signed exe runs directly, without PowerShell, and Smart App Control lets it through.
 # -Package zips the exe, its libraries and the license files into dist\ for a release.
 # -Test runs the offline self-test; -Live adds checks that talk to Discord without signing in;
-# -Ui renders the windows with made-up data into bin\ui\*.png.
+# -Ui renders the windows with made-up data into bin\ui\*.png; add -Dpi to render them the way
+# this screen's scale setting shows them (into bin\ui-dpi), to check high-DPI layout.
 # -Out builds somewhere else (e.g. while Buzzcord.exe is running and locked).
-param([switch]$Test, [switch]$Live, [switch]$Ui, [switch]$Sign, [switch]$Package, [string]$Out)
+param([switch]$Test, [switch]$Live, [switch]$Ui, [switch]$Sign, [switch]$Package, [switch]$Dpi, [int]$TextSize, [string]$Out)
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
@@ -76,7 +77,10 @@ if ($Test -or $Live -or $Ui) {
     $report = Join-Path $bin 'selftest.txt'
     $a = @('--selftest', $report)
     if ($Live) { $a += '--live' }
-    if ($Ui) { $a += @('--ui', (Join-Path $bin 'ui')) }
+    $uiName = $(if ($Dpi) { 'ui-dpi' } else { 'ui' }) + $(if ($TextSize) { "-text$TextSize" } else { '' })
+    if ($Ui) { $a += @('--ui', (Join-Path $bin $uiName)) }
+    if ($Dpi) { $a += '--dpi' }
+    if ($TextSize) { $a += @('--text', "$TextSize") }   # Options > Text size, in percent
     $code = Invoke-Exe $exe $a
     Get-Content $report
     if ($code -ne 0) { throw 'Self-test failed' }

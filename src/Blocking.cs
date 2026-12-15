@@ -116,7 +116,7 @@ namespace Buzzcord
             this.s = s;
             Text = "Blocked Users" + (s.Me != null ? " - " + s.Me.DisplayName : "");
             Icon = Icons.AppIcon(32);
-            Font = new Font("Tahoma", 8.25f);
+            Font = Dpi.F("Tahoma", 8.25f);
             Size = new Size(380, 440);
             MinimumSize = new Size(300, 260);
             StartPosition = FormStartPosition.CenterScreen;
@@ -132,6 +132,7 @@ namespace Buzzcord
             Controls.Add(rows);
             Controls.Add(header);
             Controls.Add(footer);
+            Dpi.Fit(this);
 
             Action changed = () => { if (!IsDisposed) Rebuild(false); };
             s.ListChanged += changed;
@@ -150,7 +151,9 @@ namespace Buzzcord
             Rebuild(true);
         }
 
-        int RowWidth { get { return Math.Max(200, rows.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 2); } }
+        int RowWidth { get { return Math.Max(S(200), rows.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 2); } }
+
+        static int S(int px) { return Dpi.S(px); }
 
         void Rebuild(bool force)
         {
@@ -169,12 +172,12 @@ namespace Buzzcord
         Control MakeRow(string id)
         {
             var u = s.GetUser(id);
-            var row = new Panel { Width = RowWidth, Height = 42, Margin = new Padding(0), BackColor = Theme.Window };
-            var pic = new PictureBox { Location = new Point(10, 6), Size = new Size(30, 30), SizeMode = PictureBoxSizeMode.StretchImage, BackColor = Icons.GroupBack };
+            var row = new Panel { Width = RowWidth, Height = S(42), Margin = new Padding(0), BackColor = Theme.Window };
+            var pic = new PictureBox { Location = Dpi.P(10, 6), Size = Dpi.S(30, 30), SizeMode = PictureBoxSizeMode.StretchImage, BackColor = Icons.GroupBack };
             string url = u.AvatarUrl(64);
-            pic.Image = ImageCache.Scaled(url, 30, () => { if (!pic.IsDisposed) pic.Image = ImageCache.Scaled(url, 30, null); });
-            var name = new Label { Text = s.NameOf(id), Location = new Point(48, 6), AutoSize = false, Height = 15, Font = new Font(Font, FontStyle.Bold), ForeColor = Theme.Text, AutoEllipsis = true };
-            var user = new Label { Text = u.Username ?? "", Location = new Point(48, 22), AutoSize = false, Height = 15, ForeColor = Theme.SubText, AutoEllipsis = true };
+            pic.Image = ImageCache.Scaled(url, S(30), () => { if (!pic.IsDisposed) pic.Image = ImageCache.Scaled(url, S(30), null); });
+            var name = new Label { Text = s.NameOf(id), Location = Dpi.P(48, 6), AutoSize = false, Height = S(15), Font = new Font(Font, FontStyle.Bold), ForeColor = Theme.Text, AutoEllipsis = true };
+            var user = new Label { Text = u.Username ?? "", Location = Dpi.P(48, 22), AutoSize = false, Height = S(15), ForeColor = Theme.SubText, AutoEllipsis = true };
             var unblock = new Button { Text = "Unblock", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Anchor = AnchorStyles.Top | AnchorStyles.Right };
             unblock.Click += async (o, e) =>
             {
@@ -184,8 +187,8 @@ namespace Buzzcord
             };
             Action layout = () =>
             {
-                unblock.Location = new Point(row.Width - unblock.Width - 10, (row.Height - unblock.Height) / 2);
-                name.Width = user.Width = Math.Max(20, unblock.Left - 54);
+                unblock.Location = new Point(row.Width - unblock.Width - S(10), (row.Height - unblock.Height) / 2);
+                name.Width = user.Width = Math.Max(S(20), unblock.Left - S(54));
             };
             row.Resize += (o, e) => layout();
             row.Controls.Add(pic);

@@ -49,7 +49,7 @@ namespace Buzzcord
             this.guildId = guildId;
             Text = s.NameOf(userId) + " - Profile";
             Icon = Icons.AppIcon(32);
-            Font = new Font("Tahoma", 8.25f);
+            Font = Dpi.F("Tahoma", 8.25f);
             BackColor = Icons.Panel;
             ClientSize = new Size(380, 600);
             MinimumSize = new Size(320, 420);
@@ -61,9 +61,6 @@ namespace Buzzcord
             web.IsWebBrowserContextMenuEnabled = true;
             web.Navigating += Navigating;
             web.NewWindow += (o, e) => e.Cancel = true;
-
-            BuildButtons();
-
             var statusBar = new Panel { Dock = DockStyle.Bottom, Height = 20, Padding = new Padding(8, 0, 8, 0) };
             statusBar.Controls.Add(status);
 
@@ -74,6 +71,8 @@ namespace Buzzcord
             Controls.Add(host);
             Controls.Add(statusBar);
             Controls.Add(buttons);
+            Dpi.Fit(this);
+            BuildButtons();
 
             html = Render();
             Shown += (o, e) => { web.DocumentText = html; FetchProfile(); };
@@ -156,7 +155,7 @@ namespace Buzzcord
 
         static Button Btn(string text, Action click)
         {
-            var b = new Button { Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(4, 0, 4, 0) };
+            var b = new Button { Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = Dpi.Pad(4, 0, 4, 0), Margin = Dpi.Pad(3) };
             b.Click += (o, e) => click();
             return b;
         }
@@ -362,7 +361,7 @@ namespace Buzzcord
             string banner = Banner();
 
             var sb = new StringBuilder();
-            sb.Append(@"<!DOCTYPE html><html><head><meta http-equiv=""X-UA-Compatible"" content=""IE=edge""><meta charset=""utf-8""><style>
+            sb.Append(Dpi.Css(@"<!DOCTYPE html><html><head><meta http-equiv=""X-UA-Compatible"" content=""IE=edge""><meta charset=""utf-8""><style>
 html,body{margin:0;padding:0;background:#fff;}
 body{font:12px Tahoma,Arial,sans-serif;color:#000;word-wrap:break-word;}
 a{color:#2a3ec0;}
@@ -392,7 +391,7 @@ code{font:11px Consolas,monospace;background:#f0eef4;}
 .gd .gn{display:block;font-weight:bold;}
 .gd .gc{display:block;margin-top:2px;}
 .gph{display:inline-block;background:#e5e0f0;}
-</style><style>" + Theme.ChatCss() + "</style></head><body>");
+</style><style>") + Theme.ChatCss() + "</style></head><body>");
 
             sb.Append("<div class=\"banner\"");
             if (banner != null)

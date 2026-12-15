@@ -166,9 +166,9 @@ namespace Buzzcord
         {
             if (shown.Contains(notePanel))
             {
-                int w = Math.Max(50, Width - noteClose.Width - 4);
+                int w = Math.Max(Dpi.S(50), Width - noteClose.Width - Dpi.S(4));
                 var size = TextRenderer.MeasureText(note.Text, note.Font, new Size(w, 0), TextFormatFlags.WordBreak);
-                notePanel.Height = Math.Min(70, size.Height + 4);
+                notePanel.Height = Math.Min(Dpi.S(70), size.Height + Dpi.S(4));
             }
             // Top to bottom: the files, the total and limit (or progress), the warning, the note.
             int y = 0;
@@ -191,9 +191,9 @@ namespace Buzzcord
             var c = Uploads.Candidate.FromPath(path);
             var chip = new Panel { Size = new Size(176, 40), Margin = new Padding(0, 0, 6, 0), BackColor = Theme.Window };
             chip.Paint += (o, e) => { using (var pen = new Pen(Icons.PurpleLight)) e.Graphics.DrawRectangle(pen, 0, 0, chip.Width - 1, chip.Height - 1); };
-            var pic = new PictureBox { Location = new Point(3, 3), Size = new Size(34, 34), SizeMode = PictureBoxSizeMode.CenterImage, Image = Thumbnail(path, 34) };
+            var pic = new PictureBox { Location = new Point(3, 3), Size = new Size(34, 34), SizeMode = PictureBoxSizeMode.CenterImage, Image = Thumbnail(path, Dpi.S(34)) };
             var name = new Label { Location = new Point(41, 4), Size = new Size(112, 15), Text = c.Name, AutoEllipsis = true, ForeColor = Theme.Text };
-            var size = new Label { Location = new Point(41, 20), Size = new Size(112, 14), Text = Uploads.Size(c.Size), ForeColor = c.Size > limit ? Red : Theme.SubText, Font = new Font(Font.FontFamily, 7.5f) };
+            var size = new Label { Location = new Point(41, 20), Size = new Size(112, 14), Text = Uploads.Size(c.Size), ForeColor = c.Size > limit ? Red : Theme.SubText, Font = Dpi.F(Font.FontFamily.Name, 7.5f) };
             var x = new Button { Location = new Point(154, 9), Size = new Size(20, 20), Text = "×", FlatStyle = FlatStyle.Flat, TabStop = false, Enabled = !sending, ForeColor = Theme.SubText };
             x.FlatAppearance.BorderSize = 0;
             x.Click += (o, e) => Remove(path);
@@ -207,6 +207,7 @@ namespace Buzzcord
             chip.Controls.Add(size);
             chip.Controls.Add(x);
             chip.Disposed += (o, e) => { if (pic.Image != null) pic.Image.Dispose(); };
+            Dpi.Fit(chip);
             return chip;
         }
 

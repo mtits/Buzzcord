@@ -22,7 +22,7 @@ namespace Buzzcord
         readonly Label title = new Label { Dock = DockStyle.Top, Height = 20, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(4, 0, 0, 0) };
         readonly Timer debounce = new Timer { Interval = 300 };
         readonly DateTime opened = DateTime.UtcNow;
-        static readonly Font fName = new Font("Tahoma", 8.25f), fSmall = new Font("Tahoma", 7.5f), fHeader = new Font("Tahoma", 7f, FontStyle.Bold);
+        static readonly Font fName = Dpi.F("Tahoma", 8.25f), fSmall = Dpi.F("Tahoma", 7.5f), fHeader = Dpi.F("Tahoma", 7f, FontStyle.Bold);
         const TextFormatFlags Flags = TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
 
         public MemberPanel(Session s, Channel channel)
@@ -31,14 +31,14 @@ namespace Buzzcord
             this.channel = channel;
             BackColor = Icons.Panel;
             Padding = new Padding(4, 4, 6, 4);
-            title.Font = new Font("Tahoma", 8.25f, FontStyle.Bold);
+            title.Font = Dpi.F("Tahoma", 8.25f, FontStyle.Bold);
             title.ForeColor = Icons.Purple;
             var border = new Panel { Dock = DockStyle.Fill, Padding = new Padding(1), BackColor = Icons.PurpleLight };
             border.Controls.Add(list);
             Controls.Add(border);
             Controls.Add(title);
 
-            list.RowHeight = r => ((Row)r).Header ? 20 : 34;
+            list.RowHeight = r => Dpi.S(((Row)r).Header ? 20 : 34);
             list.RowKey = r => ((Row)r).Key;
             list.DrawRow += (g, r, b, sel, hov) => Draw(g, (Row)r, b, sel, hov);
             list.RowClick += (r, e) =>
@@ -155,24 +155,26 @@ namespace Buzzcord
             if (r.Header)
             {
                 using (var br = new SolidBrush(Theme.Window)) g.FillRectangle(br, b);
-                TextRenderer.DrawText(g, r.Text, fHeader, new Rectangle(b.X + 6, b.Y + 6, b.Width - 10, 13), Theme.SubText, Flags);
+                TextRenderer.DrawText(g, r.Text, fHeader, new Rectangle(b.X + S(6), b.Y + S(6), b.Width - S(10), S(13)), Theme.SubText, Flags);
                 return;
             }
             using (var br = new SolidBrush(selected ? Theme.Selected : hover ? Theme.Hover : Theme.Window)) g.FillRectangle(br, b);
-            int avatar = 26;
-            var rect = new Rectangle(b.X + 4, b.Y + 4, avatar, avatar);
+            int avatar = S(26);
+            var rect = new Rectangle(b.X + S(4), b.Y + S(4), avatar, avatar);
             var img = ImageCache.Scaled(s.GetUser(r.UserId).AvatarUrl(64), avatar, list.Invalidate);
             if (img != null) Blit(g, img, rect.X, rect.Y);
             else using (var br = new SolidBrush(Theme.Placeholder)) g.FillRectangle(br, rect);
             // Status smiley over the avatar's corner, like a presence dot.
-            Blit(g, Icons.Status(r.Status, 12), rect.Right - 9, rect.Bottom - 9);
+            Blit(g, Icons.Status(r.Status, S(12)), rect.Right - S(9), rect.Bottom - S(9));
             bool offline = r.Status == "offline";
             Color name = r.Color != 0 ? Color.FromArgb(255, Color.FromArgb(r.Color)) : Theme.Text;
             if (offline) name = Theme.SubText;
-            int x = rect.Right + 6, w = b.Right - x - 4;
-            TextRenderer.DrawText(g, r.Text, fName, new Rectangle(x, b.Y + (r.Activity != null ? 3 : 9), w, 15), name, Flags);
+            int x = rect.Right + S(6), w = b.Right - x - S(4);
+            TextRenderer.DrawText(g, r.Text, fName, new Rectangle(x, b.Y + S(r.Activity != null ? 3 : 9), w, S(15)), name, Flags);
             if (r.Activity != null)
-                TextRenderer.DrawText(g, r.Activity, fSmall, new Rectangle(x, b.Y + 18, w, 14), Theme.SubText, Flags);
+                TextRenderer.DrawText(g, r.Activity, fSmall, new Rectangle(x, b.Y + S(18), w, S(14)), Theme.SubText, Flags);
         }
+
+        static int S(int px) { return Dpi.S(px); }
     }
 }

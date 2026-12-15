@@ -74,7 +74,7 @@ namespace Buzzcord
         {
             Text = "Arrange groups";
             Icon = Icons.AppIcon(32);
-            Font = new Font("Tahoma", 8.25f);
+            Font = Dpi.F("Tahoma", 8.25f);
             BackColor = Icons.Panel;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -103,6 +103,7 @@ namespace Buzzcord
                 GroupOrder.Save(order);
             };
             Controls.AddRange(new Control[] { note, list, up, down, reset, ok, cancel });
+            Dpi.Fit(this);
             AcceptButton = ok;
             CancelButton = cancel;
             Theme.Attach(this, null);

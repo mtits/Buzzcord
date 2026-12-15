@@ -198,7 +198,7 @@ namespace Buzzcord
             MinimizeBox = MaximizeBox = false;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
-            Font = new Font("Tahoma", 8.25f);
+            Font = Dpi.F("Tahoma", 8.25f);
             ClientSize = new Size(324, 170);
             KeyPreview = true;
 
@@ -229,6 +229,7 @@ namespace Buzzcord
             on.CheckedChanged += (s, e) => box.Enabled = on.Checked;
             box.Enabled = on.Checked;
             Controls.AddRange(new Control[] { on, label, box, note, ok, cancel });
+            Dpi.Fit(this);
             CancelButton = cancel;
             Theme.Apply(this);
         }

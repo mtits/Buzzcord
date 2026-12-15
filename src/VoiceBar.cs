@@ -14,7 +14,7 @@ namespace Buzzcord
         readonly Timer refresh = new Timer { Interval = 150 };
         readonly ToolTip tip = new ToolTip();
         readonly List<KeyValuePair<Rectangle, string>> hits = new List<KeyValuePair<Rectangle, string>>();   // area -> "mute", "deafen", "leave", "lock", or "u<id>"
-        static readonly Font fTitle = new Font("Tahoma", 8.25f, FontStyle.Bold), fText = new Font("Tahoma", 7.5f), fButton = new Font("Tahoma", 7.5f, FontStyle.Bold);
+        static readonly Font fTitle = Dpi.F("Tahoma", 8.25f, FontStyle.Bold), fText = Dpi.F("Tahoma", 7.5f), fButton = Dpi.F("Tahoma", 7.5f, FontStyle.Bold);
         const TextFormatFlags Flags = TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
         string lastTip;
 
@@ -46,7 +46,7 @@ namespace Buzzcord
         {
             bool show = Call != null;
             Visible = show;
-            Height = show ? 74 : 0;
+            Height = show ? S(74) : 0;
             refresh.Enabled = show;
             Invalidate();
         }
@@ -64,29 +64,29 @@ namespace Buzzcord
 
             bool ok = call.Connected && !call.Securing;
             var stateColor = ok ? Color.FromArgb(0x2E, 0xA0, 0x43) : call.Error != null ? Color.FromArgb(0xD0, 0x30, 0x30) : Color.FromArgb(0xC0, 0x8A, 0x10);
-            DrawSpeaker(g, new Rectangle(8, 6, 14, 14), stateColor);
+            DrawSpeaker(g, Dpi.R(8, 6, 14, 14), stateColor);
             string state = call.Error ?? (call.Securing ? "Securing the call..." : call.State) + (call.Connected && call.PingMs >= 0 ? "  ·  " + call.PingMs + " ms" : "");
-            TextRenderer.DrawText(g, state, fTitle, new Rectangle(26, 6, b.Width - 60, 14), stateColor, Flags);
+            TextRenderer.DrawText(g, state, fTitle, new Rectangle(S(26), S(6), b.Width - S(60), S(14)), stateColor, Flags);
             if (call.Encrypted)
             {
-                var lockRect = new Rectangle(b.Width - 24, 5, 16, 16);
+                var lockRect = new Rectangle(b.Width - S(24), S(5), S(16), S(16));
                 DrawLock(g, lockRect, Theme.SubText);
                 hits.Add(new KeyValuePair<Rectangle, string>(lockRect, "lock"));
             }
-            TextRenderer.DrawText(g, call.Title, fText, new Rectangle(26, 21, b.Width - 34, 13), Theme.SubText, Flags);
+            TextRenderer.DrawText(g, call.Title, fText, new Rectangle(S(26), S(21), b.Width - S(34), S(13)), Theme.SubText, Flags);
 
             // Buttons on the right, avatars on the left of the bottom row.
-            int y = 40, bh = 26;
-            int right = b.Width - 8;
+            int y = S(40), bh = S(26);
+            int right = b.Width - S(8);
             right = Button(g, ref right, y, bh, "Leave", "leave", Color.FromArgb(0xC8, 0x3A, 0x3A), Color.White);
             Button(g, ref right, y, bh, call.Deafened ? "Undeafen" : "Deafen", "deafen", call.Deafened ? Color.FromArgb(0xD0, 0x30, 0x30) : Theme.Window, call.Deafened ? Color.White : Theme.Text);
             Button(g, ref right, y, bh, call.Muted ? "Unmute" : "Mute", "mute", call.Muted ? Color.FromArgb(0xD0, 0x30, 0x30) : Theme.Window, call.Muted ? Color.White : Theme.Text);
 
-            int x = 8, size = 24;
+            int x = S(8), size = S(24);
             foreach (var uid in call.Participants)
             {
-                if (x + size > right - 4) break;
-                var rect = new Rectangle(x, y + 1, size, size);
+                if (x + size > right - S(4)) break;
+                var rect = new Rectangle(x, y + S(1), size, size);
                 var img = ImageCache.Scaled(session.GetUser(uid).AvatarUrl(64), size, Invalidate);
                 using (var path = Circle(rect))
                 {
@@ -94,29 +94,31 @@ namespace Buzzcord
                     else using (var br = new SolidBrush(Theme.Placeholder)) g.FillPath(br, path);
                 }
                 if (call.IsSpeaking(uid))
-                    using (var pen = new Pen(Color.FromArgb(0x2E, 0xC0, 0x4F), 2.5f)) g.DrawEllipse(pen, rect.X - 1, rect.Y - 1, size + 2, size + 2);
+                    using (var pen = new Pen(Color.FromArgb(0x2E, 0xC0, 0x4F), Dpi.S(2.5f))) g.DrawEllipse(pen, rect.X - 1, rect.Y - 1, size + 2, size + 2);
                 VoiceState vs;
                 if (session.VoiceStates.TryGetValue(uid, out vs) && (vs.SelfMute || vs.Mute || vs.SelfDeaf || vs.Deaf))
-                    using (var br = new SolidBrush(Color.FromArgb(0xD0, 0x30, 0x30))) g.FillEllipse(br, rect.Right - 8, rect.Bottom - 8, 9, 9);
+                    using (var br = new SolidBrush(Color.FromArgb(0xD0, 0x30, 0x30))) g.FillEllipse(br, rect.Right - S(8), rect.Bottom - S(8), S(9), S(9));
                 hits.Add(new KeyValuePair<Rectangle, string>(rect, "u" + uid));
-                x += size + 5;
+                x += size + S(5);
             }
         }
 
         int Button(Graphics g, ref int right, int y, int h, string text, string id, Color back, Color fore)
         {
-            int w = TextRenderer.MeasureText(text, fButton).Width + 10;
+            int w = TextRenderer.MeasureText(text, fButton).Width + S(10);
             var r = new Rectangle(right - w, y, w, h);
-            using (var path = Rounded(r, 4))
+            using (var path = Rounded(r, S(4)))
             {
                 using (var br = new SolidBrush(back)) g.FillPath(br, path);
                 using (var pen = new Pen(Theme.Border)) g.DrawPath(pen, path);
             }
             TextRenderer.DrawText(g, text, fButton, r, fore, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             hits.Add(new KeyValuePair<Rectangle, string>(r, id));
-            right -= w + 4;
+            right -= w + S(4);
             return right;
         }
+
+        static int S(int px) { return Dpi.S(px); }
 
         string HitAt(Point p)
         {
@@ -161,7 +163,7 @@ namespace Buzzcord
         {
             int current = Settings.GetInt("VoiceVolume." + uid, 100);
             var label = new ToolStripLabel("Volume: " + current + "%");
-            var slider = new TrackBar { Minimum = 0, Maximum = 200, TickFrequency = 50, Value = current, Width = 160, AutoSize = false, Height = 28, BackColor = Theme.Window };
+            var slider = new TrackBar { Minimum = 0, Maximum = 200, TickFrequency = 50, Value = current, Width = S(160), AutoSize = false, Height = S(28), BackColor = Theme.Window };
             slider.ValueChanged += (o, e) => { label.Text = "Volume: " + slider.Value + "%"; call.SetVolume(uid, slider.Value); };
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(label);
@@ -209,8 +211,9 @@ namespace Buzzcord
 
         static void DrawLock(Graphics g, Rectangle r, Color c)
         {
-            using (var pen = new Pen(c, 1.6f)) g.DrawArc(pen, r.X + 4, r.Y + 1, r.Width - 8, r.Height - 6, 180, 180);
-            using (var br = new SolidBrush(c)) g.FillRectangle(br, r.X + 2, r.Y + r.Height / 2 - 1, r.Width - 4, r.Height / 2 + 1);
+            float k = r.Width / 16f;
+            using (var pen = new Pen(c, 1.6f * k)) g.DrawArc(pen, r.X + 4 * k, r.Y + 1 * k, r.Width - 8 * k, r.Height - 6 * k, 180, 180);
+            using (var br = new SolidBrush(c)) g.FillRectangle(br, r.X + 2 * k, r.Y + r.Height / 2 - 1 * k, r.Width - 4 * k, r.Height / 2 + 1 * k);
         }
     }
 }

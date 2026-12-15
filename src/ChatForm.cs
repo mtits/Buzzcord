@@ -57,16 +57,15 @@ namespace Buzzcord
             this.showInactive = showInactive;
             Text = s.ChannelTitle(channel) + " - Instant Message";
             Icon = Icons.AppIcon(32);
-            Font = new Font("Tahoma", 8.25f);
+            Font = Dpi.F("Tahoma", 8.25f);
             BackColor = Icons.Panel;
             Size = new Size(channel.IsDm ? 620 : 720, 480);
             MinimumSize = new Size(380, 300);
             StartPosition = FormStartPosition.Manual;
-            var wa = Screen.PrimaryScreen.WorkingArea;
-            var rnd = new Random(channel.Id.GetHashCode());
-            Location = new Point(wa.Left + 80 + rnd.Next(Math.Max(1, wa.Width - Width - 400)), wa.Top + 60 + rnd.Next(Math.Max(1, wa.Height - Height - 160)));
             KeyPreview = true;
             AllowDrop = true;
+            openChats.Add(this);
+            FormClosed += (o, e) => openChats.Remove(this);
 
             BuildMenu();
             tray = new AttachmentTray(() => s.UploadContextFor(channel));
@@ -92,21 +91,21 @@ namespace Buzzcord
 
             // Bottom: toolbar + input + send.
             var bottom = new Panel { Dock = DockStyle.Bottom, Height = 96, Padding = new Padding(0, 2, 0, 0) };
-            var tools = new ToolStrip { Dock = DockStyle.Top, GripStyle = ToolStripGripStyle.Hidden, BackColor = Icons.Panel, RenderMode = ToolStripRenderMode.System };
+            var tools = new ToolStrip { Dock = DockStyle.Top, GripStyle = ToolStripGripStyle.Hidden, BackColor = Icons.Panel, RenderMode = ToolStripRenderMode.System, ImageScalingSize = Dpi.S(16, 16) };
             tools.Items.Add(Fmt("B", "**", FontStyle.Bold, "Bold"));
             tools.Items.Add(Fmt("I", "*", FontStyle.Italic, "Italic"));
             tools.Items.Add(Fmt("U", "__", FontStyle.Underline, "Underline"));
             tools.Items.Add(Fmt("S", "~~", FontStyle.Strikeout, "Strikethrough"));
             tools.Items.Add(Fmt("||", "||", FontStyle.Regular, "Spoiler"));
             tools.Items.Add(new ToolStripSeparator());
-            var emoji = new ToolStripDropDownButton("☺") { ToolTipText = "Smileys", Font = new Font("Segoe UI Emoji", 10f) };
+            var emoji = new ToolStripDropDownButton("☺") { ToolTipText = "Smileys", Font = Dpi.F("Segoe UI Emoji", 10f) };
             BuildEmoji(emoji);
             tools.Items.Add(emoji);
             tools.Items.Add(new ToolStripButton("Send File", null, (o, e) => PickFiles()) { ToolTipText = "Send a picture, video or file" });
             if (channel.IsPrivate)
             {
-                tools.Items.Add(new ToolStripButton("BUZZ!", null, (o, e) => SendText(BuzzText)) { ForeColor = Color.FromArgb(0xD0, 0x34, 0x34), Font = new Font("Arial", 8.25f, FontStyle.Bold | FontStyle.Italic), ToolTipText = "Shake their window (if they use Buzzcord)" });
-                callButton = new ToolStripButton("Call") { Font = new Font("Tahoma", 8.25f, FontStyle.Bold) };
+                tools.Items.Add(new ToolStripButton("BUZZ!", null, (o, e) => SendText(BuzzText)) { ForeColor = Color.FromArgb(0xD0, 0x34, 0x34), Font = Dpi.F("Arial", 8.25f, FontStyle.Bold | FontStyle.Italic), ToolTipText = "Shake their window (if they use Buzzcord)" });
+                callButton = new ToolStripButton("Call") { Font = Dpi.F("Tahoma", 8.25f, FontStyle.Bold) };
                 callButton.Click += async (o, e) =>
                 {
                     if (VoiceManager.IsIn(s, channel.Id)) { VoiceManager.Leave(); return; }
@@ -126,7 +125,7 @@ namespace Buzzcord
             input.Multiline = true;
             input.AcceptsReturn = false;
             input.ScrollBars = ScrollBars.Vertical;
-            input.Font = new Font("Arial", 10f);
+            input.Font = Dpi.F("Arial", 10f);
             input.Dock = DockStyle.Fill;
             input.MaxLength = 4000;
             input.KeyDown += InputKeyDown;
@@ -137,7 +136,7 @@ namespace Buzzcord
 
             send.Dock = DockStyle.Right;
             send.Width = 66;
-            send.Font = new Font("Tahoma", 9f, FontStyle.Bold);
+            send.Font = Dpi.F("Tahoma", 9f, FontStyle.Bold);
             send.Click += (o, e) => DoSend();
 
             var inputRow = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 2, 0, 2) };
@@ -150,7 +149,7 @@ namespace Buzzcord
             bottom.Controls.Add(tray);
             bottom.Controls.Add(tools);
             // The attachment strip grows the bottom area instead of squeezing the message box.
-            tray.HeightChanged += () => bottom.Height = 96 + tray.Height;
+            tray.HeightChanged += () => bottom.Height = Dpi.S(96) + tray.Height;
             banner.Click += (o, e) => ClearMode();
             banner.Cursor = Cursors.Hand;
 
@@ -190,7 +189,10 @@ namespace Buzzcord
             Controls.Add(strip);
             Controls.Add(MainMenuStrip);
             center.BringToFront();
-
+            Dpi.Fit(this);
+            var wa = Screen.PrimaryScreen.WorkingArea;
+            var rnd = new Random(channel.Id.GetHashCode());
+            Location = new Point(wa.Left + Dpi.S(80) + rnd.Next(Math.Max(1, wa.Width - Width - Dpi.S(400))), wa.Top + Dpi.S(60) + rnd.Next(Math.Max(1, wa.Height - Height - Dpi.S(160))));
             DragEnter += DragEnterFiles;
             DragDrop += DropFiles;
 
@@ -215,6 +217,31 @@ namespace Buzzcord
         }
 
         protected override bool ShowWithoutActivation { get { return showInactive; } }
+
+        // Every open chat window, oldest first, for Ctrl+Tab.
+        static readonly List<ChatForm> openChats = new List<ChatForm>();
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == (Keys.Control | Keys.K)) { QuickSwitchForm.Open(AppContext.Current, this); return true; }
+            if (keyData == (Keys.Control | Keys.Tab) || keyData == (Keys.Control | Keys.Shift | Keys.Tab))
+            {
+                NextChat((keyData & Keys.Shift) != 0 ? -1 : 1);
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        // Ctrl+Tab / Ctrl+Shift+Tab: the next or previous chat window, across accounts.
+        void NextChat(int step)
+        {
+            openChats.RemoveAll(c => c.IsDisposed);
+            int n = openChats.Count, i = openChats.IndexOf(this);
+            if (n < 2 || i < 0) return;
+            var next = openChats[((i + step) % n + n) % n];
+            if (next.WindowState == FormWindowState.Minimized) next.WindowState = FormWindowState.Normal;
+            next.Activate();
+        }
 
         void BuildMenu()
         {
@@ -269,7 +296,7 @@ namespace Buzzcord
 
         ToolStripButton Fmt(string label, string wrap, FontStyle style, string tip)
         {
-            var b = new ToolStripButton(label) { Font = new Font("Times New Roman", 9.5f, style | FontStyle.Bold), ToolTipText = tip, AutoSize = false, Width = 24 };
+            var b = new ToolStripButton(label) { Font = Dpi.F("Times New Roman", 9.5f, style | FontStyle.Bold), ToolTipText = tip, AutoSize = false, Size = Dpi.S(24, 23) };
             b.Click += (o, e) => Wrap(wrap);
             return b;
         }
@@ -285,7 +312,7 @@ namespace Buzzcord
 
         void BuildEmoji(ToolStripDropDownButton button)
         {
-            var face = Emoji.Get("🙂", 20);
+            var face = Emoji.Get("🙂", Dpi.S(20));
             if (face != null) { button.Image = face; button.DisplayStyle = ToolStripItemDisplayStyle.Image; }
             var g = s.GuildOf(channel);
             // Server emoji go in as <:name:id>; animated ones need Nitro, so they're left out.
@@ -307,22 +334,22 @@ namespace Buzzcord
             var g = e.Graphics;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
             Icons.FillHeader(g, header.ClientRectangle);
-            int x = 10;
+            int x = Dpi.S(10);
             string sub;
             if (channel.IsDm && channel.RecipientIds.Count > 0)
             {
                 var p = s.PresenceOf(channel.RecipientIds[0]);
-                g.DrawImage(Icons.Status(p.Status, 20), 10, 6, 20, 20);
-                x = 36;
+                g.DrawImage(Icons.Status(p.Status, Dpi.S(20)), Dpi.R(10, 6, 20, 20));
+                x = Dpi.S(36);
                 sub = p.Summary ?? Icons.StatusLabel(p.Status);
             }
             else if (channel.IsGroup) sub = channel.RecipientIds.Count + 1 + " people";
             else sub = channel.Topic ?? "";
-            using (var f = new Font("Arial", 11f, FontStyle.Bold))
-                using (var br = new SolidBrush(Theme.Text)) g.DrawString(s.ChannelTitle(channel), f, br, x, 6);
+            using (var f = Dpi.F("Arial", 11f, FontStyle.Bold))
+                using (var br = new SolidBrush(Theme.Text)) g.DrawString(s.ChannelTitle(channel), f, br, x, Dpi.S(6));
             var fmt = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter };
-            using (var f = new Font("Tahoma", 8f))
-                using (var br = new SolidBrush(Theme.Dim)) g.DrawString(sub, f, br, new RectangleF(10, 27, header.Width - 20, 15), fmt);
+            using (var f = Dpi.F("Tahoma", 8f))
+                using (var br = new SolidBrush(Theme.Dim)) g.DrawString(sub, f, br, new RectangleF(Dpi.S(10), Dpi.S(27), header.Width - Dpi.S(20), Dpi.S(15)), fmt);
         }
 
         // Where each person was drawn in the side panel, so clicks open their profile.
@@ -334,27 +361,27 @@ namespace Buzzcord
             g.Clear(Icons.Panel);
             sideHits.Clear();
             if (channel.IsDm && channel.RecipientIds.Count > 0)
-                DrawAvatar(g, s.GetUser(channel.RecipientIds[0]), new Rectangle(14, 8, 128, 128));
+                DrawAvatar(g, s.GetUser(channel.RecipientIds[0]), Dpi.R(14, 8, 128, 128));
             else if (channel.IsGroup)
             {
-                int y = 8;
+                int y = Dpi.S(8);
                 foreach (var id in channel.RecipientIds)
                 {
-                    if (y > side.Height - sideCard.Height - 40) break;
+                    if (y > side.Height - sideCard.Height - Dpi.S(40)) break;
                     var u = s.GetUser(id);
-                    DrawAvatar(g, u, new Rectangle(8, y, 24, 24));
-                    g.DrawImage(Icons.Status(s.PresenceOf(id).Status, 12), new Rectangle(36, y + 6, 12, 12));
-                    TextRenderer.DrawText(g, s.NameOf(id), Font, new Rectangle(50, y + 5, side.Width - 54, 15), Theme.Text,
+                    DrawAvatar(g, u, new Rectangle(Dpi.S(8), y, Dpi.S(24), Dpi.S(24)));
+                    g.DrawImage(Icons.Status(s.PresenceOf(id).Status, Dpi.S(12)), new Rectangle(Dpi.S(36), y + Dpi.S(6), Dpi.S(12), Dpi.S(12)));
+                    TextRenderer.DrawText(g, s.NameOf(id), Font, new Rectangle(Dpi.S(50), y + Dpi.S(5), side.Width - Dpi.S(54), Dpi.S(15)), Theme.Text,
                         TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
-                    sideHits.Add(new KeyValuePair<Rectangle, string>(new Rectangle(4, y, side.Width - 8, 26), id));
-                    y += 28;
+                    sideHits.Add(new KeyValuePair<Rectangle, string>(new Rectangle(Dpi.S(4), y, side.Width - Dpi.S(8), Dpi.S(26)), id));
+                    y += Dpi.S(28);
                 }
             }
             if (s.Me != null && sideCard.Height == 0)
             {
-                int size = 72;
-                int y = side.Height - size - 8;
-                if (y > 150) DrawAvatar(g, s.Me, new Rectangle((side.Width - size) / 2, y, size, size));
+                int size = Dpi.S(72);
+                int y = side.Height - size - Dpi.S(8);
+                if (y > Dpi.S(150)) DrawAvatar(g, s.Me, new Rectangle((side.Width - size) / 2, y, size, size));
             }
         }
 
@@ -378,8 +405,8 @@ namespace Buzzcord
             if (!channel.IsDm || channel.RecipientIds.Count == 0) return;
             var act = s.PresenceOf(channel.RecipientIds[0]).MainActivity;
             sideCard.Set(s.NameOf(channel.RecipientIds[0]), act);
-            sideCard.Height = act != null ? 92 : 0;
-            side.Width = act != null ? 260 : 158;
+            sideCard.Height = act != null ? Dpi.S(92) : 0;
+            side.Width = act != null ? Dpi.S(260) : Dpi.S(158);
             side.Invalidate();
         }
 
@@ -628,7 +655,7 @@ namespace Buzzcord
         void ShowBanner(string text)
         {
             banner.Text = text;
-            banner.Height = 20;
+            banner.Height = Dpi.S(20);
         }
 
         void ClearMode()
@@ -916,7 +943,7 @@ namespace Buzzcord
             {
                 step++;
                 if (step > 16 || IsDisposed) { t.Dispose(); if (!IsDisposed) Location = origin; return; }
-                Location = new Point(origin.X + (step % 2 == 0 ? 8 : -8), origin.Y + (step % 4 < 2 ? 4 : -4));
+                Location = new Point(origin.X + Dpi.S(step % 2 == 0 ? 8 : -8), origin.Y + Dpi.S(step % 4 < 2 ? 4 : -4));
             };
             t.Start();
             Sounds.Ding();

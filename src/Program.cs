@@ -15,9 +15,9 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("A lightweight, old-school messenger for Discord")]
 [assembly: AssemblyCompany("Marc Turtal")]
 [assembly: AssemblyCopyright("Â© 2026 Marc Turtal")]
-[assembly: AssemblyVersion("1.5.0.0")]
-[assembly: AssemblyFileVersion("1.5.0.0")]
-[assembly: AssemblyInformationalVersion("1.5.0")]
+[assembly: AssemblyVersion("1.6.0.0")]
+[assembly: AssemblyFileVersion("1.6.0.0")]
+[assembly: AssemblyInformationalVersion("1.6.0")]
 
 namespace Buzzcord
 {
@@ -67,7 +67,7 @@ namespace Buzzcord
                 return SelfTest.Run(selfTest, args);
             }
 
-            Native.TryPerMonitorDpi();
+            Native.TrySystemDpi();
             Native.TuneBrowserEngine();
             Shortcuts.SetAppIdentity();
             Application.EnableVisualStyles();
@@ -80,7 +80,7 @@ namespace Buzzcord
             string lockName = @"Local\Buzzcord.SingleInstance" + (data != null ? "." + (data.ToLowerInvariant().GetHashCode() & 0x7fffffff) : "");
             var mutex = new Mutex(true, lockName, out firstInstance);
             // Just updated: the old copy is still closing, so wait for it to let go.
-            for (int i = 0; !firstInstance && Has(args, "--updated") && i < 40; i++)
+            for (int i = 0; !firstInstance && (Has(args, "--updated") || Has(args, "--restart")) && i < 40; i++)
             {
                 mutex.Dispose();
                 Thread.Sleep(500);
@@ -165,6 +165,9 @@ namespace Buzzcord
         readonly System.Windows.Forms.Timer badgeTimer = new System.Windows.Forms.Timer { Interval = 2000 };
         bool hinted;
 
+        // The running app (the last one made, in the self-test), for Ctrl+K from any window.
+        public static AppContext Current { get; private set; }
+
         public int WindowCount { get { return windows.Count; } }
         public List<BuddyListForm> Windows { get { return windows; } }
 
@@ -173,6 +176,7 @@ namespace Buzzcord
         // testOnly: no tray icon, pipe or accounts; just enough for the self-test to host windows.
         public AppContext(bool background, bool testOnly)
         {
+            Current = this;
             if (testOnly) return;
             invoker.CreateControl();
             // Async continuations need the WinForms context before the first form exists.
@@ -184,7 +188,7 @@ namespace Buzzcord
 
             Theme.Init();
             Notifier.App = this;
-            tray.Icon = Icons.AppIcon(16);
+            tray.Icon = Icons.AppIcon(SystemInformation.SmallIconSize.Width);   // 24 px at 150%, drawn sharp
             tray.Text = "Buzzcord";
             tray.Visible = true;
             tray.DoubleClick += (s, e) => ShowAll();
@@ -192,6 +196,7 @@ namespace Buzzcord
             badgeTimer.Tick += (s, e) => UpdateBadge();
             badgeTimer.Start();
             var menu = new ContextMenuStrip();
+            Dpi.Icons(menu);
             menu.Opening += (s, e) =>
             {
                 menu.Items.Clear();
@@ -199,7 +204,7 @@ namespace Buzzcord
                 {
                     var win = w;
                     string name = win.Session.Me != null ? win.Session.Me.DisplayName : "Signing in...";
-                    menu.Items.Add(name, Icons.Status(win.Session.Status, 16), (a, b) => ShowWindow(win));
+                    menu.Items.Add(name, Icons.Status(win.Session.Status, Dpi.S(16)), (a, b) => ShowWindow(win));
                 }
                 menu.Items.Add(new ToolStripSeparator());
                 var hk = GlobalHotkey.Saved;
@@ -303,6 +308,18 @@ namespace Buzzcord
             w.Exiting = true;
             w.Close();
             if (windows.Count == 0 && !AddAccount()) ExitAll();
+        }
+
+        // Starts a new copy (which waits for this one to finish) and exits: for settings that
+        // only apply at start, like the text size.
+        public void Restart()
+        {
+            string target, args;
+            Shortcuts.Command(false, out target, out args);
+            Settings.Save();
+            try { Process.Start(new ProcessStartInfo(target, (args + " --restart").Trim()) { UseShellExecute = false, WorkingDirectory = Shortcuts.BinDir }); }
+            catch (Exception ex) { Program.Log("restart: " + ex.Message); MessageBox.Show("Couldn't restart Buzzcord: " + ex.Message, "Buzzcord"); return; }
+            ExitAll();
         }
 
         public void ExitAll()
@@ -479,7 +496,7 @@ namespace Buzzcord
             if (total == lastUnread) return;
             lastUnread = total;
             var old = tray.Icon;
-            tray.Icon = Icons.AppIcon(16, total > 0);
+            tray.Icon = Icons.AppIcon(SystemInformation.SmallIconSize.Width, total > 0);
             tray.Text = total > 0 ? "Buzzcord - " + total + " unread" : "Buzzcord";
             if (old != null) old.Dispose();
         }

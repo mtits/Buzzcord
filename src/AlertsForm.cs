@@ -40,13 +40,10 @@ namespace Buzzcord
             this.owner = owner;
             Text = "Mentions & notifications" + (s.Me != null ? " - " + s.Me.DisplayName : "");
             Icon = Icons.AppIcon(32);
-            Font = new Font("Tahoma", 8.25f);
+            Font = Dpi.F("Tahoma", 8.25f);
             BackColor = Icons.Panel;
             ClientSize = new Size(540, 600);
             StartPosition = FormStartPosition.Manual;
-            var wa = Screen.FromControl(owner).WorkingArea;
-            Location = new Point(Math.Max(wa.Left, owner.Left - Width - 8), owner.Top);
-
             var tabs = new ToolStrip { Dock = DockStyle.Top, GripStyle = ToolStripGripStyle.Hidden, Padding = new Padding(6, 3, 6, 3) };
             mentionsTab.Click += (o, e) => ShowMentions();
             historyTab.Click += (o, e) => ShowHistory();
@@ -75,6 +72,9 @@ namespace Buzzcord
             Controls.Add(host);
             Controls.Add(status);
             Controls.Add(tabs);
+            Dpi.Fit(this);
+            var wa = Screen.FromControl(owner).WorkingArea;
+            Location = new Point(Math.Max(wa.Left, owner.Left - Width - Dpi.S(8)), owner.Top);
 
             Notifier.HistoryChanged += OnHistory;
             FormClosed += (o, e) => Notifier.HistoryChanged -= OnHistory;
@@ -263,7 +263,7 @@ namespace Buzzcord
         {
             Text = "About Buzzcord";
             Icon = Icons.AppIcon(32);
-            Font = new Font("Tahoma", 8.25f);
+            Font = Dpi.F("Tahoma", 8.25f);
             BackColor = Icons.Panel;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -277,13 +277,13 @@ namespace Buzzcord
             {
                 Icons.FillHeader(e.Graphics, header.ClientRectangle);
                 e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-                using (var logo = Icons.AppBitmap(44)) e.Graphics.DrawImage(logo, 12, 10);
-                using (var f = new Font("Arial", 15f, FontStyle.Bold | FontStyle.Italic))
+                using (var logo = Icons.AppBitmap(Dpi.S(44))) e.Graphics.DrawImage(logo, Dpi.S(12), Dpi.S(10), logo.Width, logo.Height);
+                using (var f = Dpi.F("Arial", 15f, FontStyle.Bold | FontStyle.Italic))
                 using (var br = new SolidBrush(Icons.Purple))
-                    e.Graphics.DrawString("Buzzcord", f, br, 62, 8);
-                using (var f = new Font("Tahoma", 8f))
+                    e.Graphics.DrawString("Buzzcord", f, br, Dpi.S(62), Dpi.S(8));
+                using (var f = Dpi.F("Tahoma", 8f))
                 using (var br = new SolidBrush(Theme.Dim))
-                    e.Graphics.DrawString("version " + Program.Version, f, br, 64, 38);
+                    e.Graphics.DrawString("version " + Program.Version, f, br, Dpi.S(64), Dpi.S(38));
             };
             var text = new Label
             {
@@ -302,6 +302,7 @@ namespace Buzzcord
             var close = new Button { Text = "Close", DialogResult = DialogResult.OK, Location = new Point(250, 236) };
             Controls.AddRange(new Control[] { text, site, source, donate, close });
             Controls.Add(header);
+            Dpi.Fit(this);
             AcceptButton = close;
             CancelButton = close;
             Theme.Attach(this, null);

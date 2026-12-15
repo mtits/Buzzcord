@@ -50,8 +50,23 @@ namespace Buzzcord
                 const string root = @"Software\Microsoft\Internet Explorer\Main\FeatureControl\";
                 Set(root + "FEATURE_BROWSER_EMULATION", exe, 11001);
                 Set(root + "FEATURE_GPU_RENDERING", exe, 1);
+                SetBrowserDpi(true);
             }
             catch (Exception ex) { Program.Log("browser features: " + ex.Message); }
+        }
+
+        // Chat pages at the Windows scale setting (150% on a 4K screen, say): without this the IE
+        // engine draws them at 100% inside a DPI-aware window. Off removes it (the self-test).
+        public static void SetBrowserDpi(bool on)
+        {
+            try
+            {
+                string exe = System.IO.Path.GetFileName(System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName);
+                const string key = @"Software\Microsoft\Internet Explorer\Main\FeatureControl\FEATURE_96DPI_PIXEL";
+                if (on) Set(key, exe, 1);
+                else using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(key, true)) if (k != null) k.DeleteValue(exe, false);
+            }
+            catch (Exception ex) { Program.Log("browser dpi: " + ex.Message); }
         }
 
         static void Set(string key, string name, int value)
@@ -136,9 +151,10 @@ namespace Buzzcord
             SendMessage(box.Handle, 0x1501, new IntPtr(1), text); // EM_SETCUEBANNER
         }
 
-        public static void TryPerMonitorDpi()
+        // The manifest already asks for this; a copy hosted by PowerShell (run.ps1) asks here.
+        public static void TrySystemDpi()
         {
-            try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch (Exception) { }
+            try { SetProcessDpiAwarenessContext(new IntPtr(-2)); } catch (Exception) { }   // DPI_AWARENESS_CONTEXT_SYSTEM_AWARE
         }
     }
 
