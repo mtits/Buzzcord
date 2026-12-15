@@ -193,7 +193,7 @@ namespace Buzzcord
             chip.Paint += (o, e) => { using (var pen = new Pen(Icons.PurpleLight)) e.Graphics.DrawRectangle(pen, 0, 0, chip.Width - 1, chip.Height - 1); };
             var pic = new PictureBox { Location = new Point(3, 3), Size = new Size(34, 34), SizeMode = PictureBoxSizeMode.CenterImage, Image = Thumbnail(path, Dpi.S(34)) };
             var name = new Label { Location = new Point(41, 4), Size = new Size(112, 15), Text = c.Name, AutoEllipsis = true, ForeColor = Theme.Text };
-            var size = new Label { Location = new Point(41, 20), Size = new Size(112, 14), Text = Uploads.Size(c.Size), ForeColor = c.Size > limit ? Red : Theme.SubText, Font = new Font(Font.FontFamily, 7.5f) };
+            var size = new Label { Location = new Point(41, 20), Size = new Size(112, 14), Text = Uploads.Size(c.Size), ForeColor = c.Size > limit ? Red : Theme.SubText, Font = Dpi.F(Font.FontFamily.Name, 7.5f) };
             var x = new Button { Location = new Point(154, 9), Size = new Size(20, 20), Text = "×", FlatStyle = FlatStyle.Flat, TabStop = false, Enabled = !sending, ForeColor = Theme.SubText };
             x.FlatAppearance.BorderSize = 0;
             x.Click += (o, e) => Remove(path);

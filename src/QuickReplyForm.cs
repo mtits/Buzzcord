@@ -32,7 +32,7 @@ namespace Buzzcord
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
             Size = new Size(330, 150);
-            Font = new Font("Tahoma", 8.25f);
+            Font = Dpi.F("Tahoma", 8.25f);
             BackColor = Theme.Window;
             Padding = new Padding(1);
 
@@ -42,11 +42,11 @@ namespace Buzzcord
                 Icons.FillHeader(e.Graphics, header.ClientRectangle);
                 e.Graphics.DrawImage(Icons.Status("online", Dpi.S(16)), Dpi.R(6, 5, 16, 16));
                 var fmt = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter };
-                using (var f = new Font("Tahoma", 8.25f, FontStyle.Bold))
+                using (var f = Dpi.F("Tahoma", 8.25f, FontStyle.Bold))
                     e.Graphics.DrawString((account != null ? "[" + account + "] " : "") + title, f, Brushes.Black, new RectangleF(Dpi.S(26), Dpi.S(6), header.Width - Dpi.S(52), Dpi.S(16)), fmt);
             };
             header.Click += (s, e) => OpenChat();
-            var close = new Label { Text = "×", Font = new Font("Arial", 11f, FontStyle.Bold), AutoSize = false, Size = new Size(22, 24), Dock = DockStyle.Right, TextAlign = ContentAlignment.MiddleCenter, Cursor = Cursors.Hand, BackColor = Color.Transparent };
+            var close = new Label { Text = "×", Font = Dpi.F("Arial", 11f, FontStyle.Bold), AutoSize = false, Size = new Size(22, 24), Dock = DockStyle.Right, TextAlign = ContentAlignment.MiddleCenter, Cursor = Cursors.Hand, BackColor = Color.Transparent };
             close.Click += (s, e) => Close();
             header.Controls.Add(close);
 

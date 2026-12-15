@@ -14,7 +14,7 @@ namespace Buzzcord
         readonly Timer refresh = new Timer { Interval = 150 };
         readonly ToolTip tip = new ToolTip();
         readonly List<KeyValuePair<Rectangle, string>> hits = new List<KeyValuePair<Rectangle, string>>();   // area -> "mute", "deafen", "leave", "lock", or "u<id>"
-        static readonly Font fTitle = new Font("Tahoma", 8.25f, FontStyle.Bold), fText = new Font("Tahoma", 7.5f), fButton = new Font("Tahoma", 7.5f, FontStyle.Bold);
+        static readonly Font fTitle = Dpi.F("Tahoma", 8.25f, FontStyle.Bold), fText = Dpi.F("Tahoma", 7.5f), fButton = Dpi.F("Tahoma", 7.5f, FontStyle.Bold);
         const TextFormatFlags Flags = TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
         string lastTip;
 

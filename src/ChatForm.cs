@@ -57,13 +57,15 @@ namespace Buzzcord
             this.showInactive = showInactive;
             Text = s.ChannelTitle(channel) + " - Instant Message";
             Icon = Icons.AppIcon(32);
-            Font = new Font("Tahoma", 8.25f);
+            Font = Dpi.F("Tahoma", 8.25f);
             BackColor = Icons.Panel;
             Size = new Size(channel.IsDm ? 620 : 720, 480);
             MinimumSize = new Size(380, 300);
             StartPosition = FormStartPosition.Manual;
             KeyPreview = true;
             AllowDrop = true;
+            openChats.Add(this);
+            FormClosed += (o, e) => openChats.Remove(this);
 
             BuildMenu();
             tray = new AttachmentTray(() => s.UploadContextFor(channel));
@@ -96,14 +98,14 @@ namespace Buzzcord
             tools.Items.Add(Fmt("S", "~~", FontStyle.Strikeout, "Strikethrough"));
             tools.Items.Add(Fmt("||", "||", FontStyle.Regular, "Spoiler"));
             tools.Items.Add(new ToolStripSeparator());
-            var emoji = new ToolStripDropDownButton("☺") { ToolTipText = "Smileys", Font = new Font("Segoe UI Emoji", 10f) };
+            var emoji = new ToolStripDropDownButton("☺") { ToolTipText = "Smileys", Font = Dpi.F("Segoe UI Emoji", 10f) };
             BuildEmoji(emoji);
             tools.Items.Add(emoji);
             tools.Items.Add(new ToolStripButton("Send File", null, (o, e) => PickFiles()) { ToolTipText = "Send a picture, video or file" });
             if (channel.IsPrivate)
             {
-                tools.Items.Add(new ToolStripButton("BUZZ!", null, (o, e) => SendText(BuzzText)) { ForeColor = Color.FromArgb(0xD0, 0x34, 0x34), Font = new Font("Arial", 8.25f, FontStyle.Bold | FontStyle.Italic), ToolTipText = "Shake their window (if they use Buzzcord)" });
-                callButton = new ToolStripButton("Call") { Font = new Font("Tahoma", 8.25f, FontStyle.Bold) };
+                tools.Items.Add(new ToolStripButton("BUZZ!", null, (o, e) => SendText(BuzzText)) { ForeColor = Color.FromArgb(0xD0, 0x34, 0x34), Font = Dpi.F("Arial", 8.25f, FontStyle.Bold | FontStyle.Italic), ToolTipText = "Shake their window (if they use Buzzcord)" });
+                callButton = new ToolStripButton("Call") { Font = Dpi.F("Tahoma", 8.25f, FontStyle.Bold) };
                 callButton.Click += async (o, e) =>
                 {
                     if (VoiceManager.IsIn(s, channel.Id)) { VoiceManager.Leave(); return; }
@@ -123,7 +125,7 @@ namespace Buzzcord
             input.Multiline = true;
             input.AcceptsReturn = false;
             input.ScrollBars = ScrollBars.Vertical;
-            input.Font = new Font("Arial", 10f);
+            input.Font = Dpi.F("Arial", 10f);
             input.Dock = DockStyle.Fill;
             input.MaxLength = 4000;
             input.KeyDown += InputKeyDown;
@@ -134,7 +136,7 @@ namespace Buzzcord
 
             send.Dock = DockStyle.Right;
             send.Width = 66;
-            send.Font = new Font("Tahoma", 9f, FontStyle.Bold);
+            send.Font = Dpi.F("Tahoma", 9f, FontStyle.Bold);
             send.Click += (o, e) => DoSend();
 
             var inputRow = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 2, 0, 2) };
@@ -216,6 +218,31 @@ namespace Buzzcord
 
         protected override bool ShowWithoutActivation { get { return showInactive; } }
 
+        // Every open chat window, oldest first, for Ctrl+Tab.
+        static readonly List<ChatForm> openChats = new List<ChatForm>();
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == (Keys.Control | Keys.K)) { QuickSwitchForm.Open(AppContext.Current, this); return true; }
+            if (keyData == (Keys.Control | Keys.Tab) || keyData == (Keys.Control | Keys.Shift | Keys.Tab))
+            {
+                NextChat((keyData & Keys.Shift) != 0 ? -1 : 1);
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        // Ctrl+Tab / Ctrl+Shift+Tab: the next or previous chat window, across accounts.
+        void NextChat(int step)
+        {
+            openChats.RemoveAll(c => c.IsDisposed);
+            int n = openChats.Count, i = openChats.IndexOf(this);
+            if (n < 2 || i < 0) return;
+            var next = openChats[((i + step) % n + n) % n];
+            if (next.WindowState == FormWindowState.Minimized) next.WindowState = FormWindowState.Normal;
+            next.Activate();
+        }
+
         void BuildMenu()
         {
             var menu = new MenuStrip { BackColor = Icons.Panel };
@@ -269,7 +296,7 @@ namespace Buzzcord
 
         ToolStripButton Fmt(string label, string wrap, FontStyle style, string tip)
         {
-            var b = new ToolStripButton(label) { Font = new Font("Times New Roman", 9.5f, style | FontStyle.Bold), ToolTipText = tip, AutoSize = false, Width = Dpi.S(24) };
+            var b = new ToolStripButton(label) { Font = Dpi.F("Times New Roman", 9.5f, style | FontStyle.Bold), ToolTipText = tip, AutoSize = false, Size = Dpi.S(24, 23) };
             b.Click += (o, e) => Wrap(wrap);
             return b;
         }
@@ -318,10 +345,10 @@ namespace Buzzcord
             }
             else if (channel.IsGroup) sub = channel.RecipientIds.Count + 1 + " people";
             else sub = channel.Topic ?? "";
-            using (var f = new Font("Arial", 11f, FontStyle.Bold))
+            using (var f = Dpi.F("Arial", 11f, FontStyle.Bold))
                 using (var br = new SolidBrush(Theme.Text)) g.DrawString(s.ChannelTitle(channel), f, br, x, Dpi.S(6));
             var fmt = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter };
-            using (var f = new Font("Tahoma", 8f))
+            using (var f = Dpi.F("Tahoma", 8f))
                 using (var br = new SolidBrush(Theme.Dim)) g.DrawString(sub, f, br, new RectangleF(Dpi.S(10), Dpi.S(27), header.Width - Dpi.S(20), Dpi.S(15)), fmt);
         }
 

@@ -152,6 +152,15 @@ namespace Buzzcord
             return -1;
         }
 
+        // Moves the selection by delta rows (0 selects the first row if none is), e.g. from a
+        // search box above the list.
+        public void MoveSelection(int delta)
+        {
+            if (rows.Count == 0) return;
+            int i = selected < 0 ? (delta < 0 ? rows.Count - 1 : 0) : Math.Max(0, Math.Min(rows.Count - 1, selected + delta));
+            Select(i);
+        }
+
         void Select(int i)
         {
             if (i == selected || i < -1 || i >= rows.Count) return;

@@ -28,17 +28,17 @@ namespace Buzzcord
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(300, 470);
             BackColor = Icons.Panel;
-            Font = new Font("Tahoma", 8.25f);
+            Font = Dpi.F("Tahoma", 8.25f);
 
             var header = new Panel { Dock = DockStyle.Top, Height = 64 };
             header.Paint += (s, e) =>
             {
                 Icons.FillHeader(e.Graphics, header.ClientRectangle);
                 using (var logo = Icons.AppBitmap(Dpi.S(44))) e.Graphics.DrawImage(logo, Dpi.S(12), Dpi.S(10), logo.Width, logo.Height);
-                using (var f = new Font("Arial", 15f, FontStyle.Bold | FontStyle.Italic))
+                using (var f = Dpi.F("Arial", 15f, FontStyle.Bold | FontStyle.Italic))
                 using (var br = new SolidBrush(Icons.Purple))
                     e.Graphics.DrawString("Buzzcord", f, br, Dpi.S(62), Dpi.S(10));
-                using (var f = new Font("Tahoma", 8f))
+                using (var f = Dpi.F("Tahoma", 8f))
                     using (var br = new SolidBrush(Theme.Dim)) e.Graphics.DrawString("messenger for Discord", f, br, Dpi.S(64), Dpi.S(38));
             };
             Controls.Add(header);

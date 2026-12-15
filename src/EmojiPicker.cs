@@ -120,7 +120,7 @@ namespace Buzzcord
                 if (header > 0)
                 {
                     int y = CellRect(unicode).Top - header + Dpi.S(4);
-                    TextRenderer.DrawText(g, "THIS SERVER", new Font("Tahoma", 7f, FontStyle.Bold), new Point(Pad + Dpi.S(4), y), Theme.SubText);
+                    TextRenderer.DrawText(g, "THIS SERVER", Dpi.F("Tahoma", 7f, FontStyle.Bold), new Point(Pad + Dpi.S(4), y), Theme.SubText);
                 }
                 for (int i = 0; i < owner.items.Count; i++)
                 {
@@ -136,7 +136,7 @@ namespace Buzzcord
                         : ImageCache.Peek("https://cdn.discordapp.com/emojis/" + it.Id + ".png?size=48");
                     if (img != null) g.DrawImage(img, glyph);
                     else if (it.Text != null)
-                        using (var f = new Font("Segoe UI Emoji", 14f))
+                        using (var f = Dpi.F("Segoe UI Emoji", 14f))
                             TextRenderer.DrawText(g, it.Text, f, r, Theme.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
                     else
                         ImageCache.Get("https://cdn.discordapp.com/emojis/" + it.Id + ".png?size=48", loaded => Invalidate());

@@ -8,7 +8,7 @@
 # -Ui renders the windows with made-up data into bin\ui\*.png; add -Dpi to render them the way
 # this screen's scale setting shows them (into bin\ui-dpi), to check high-DPI layout.
 # -Out builds somewhere else (e.g. while Buzzcord.exe is running and locked).
-param([switch]$Test, [switch]$Live, [switch]$Ui, [switch]$Sign, [switch]$Package, [switch]$Dpi, [string]$Out)
+param([switch]$Test, [switch]$Live, [switch]$Ui, [switch]$Sign, [switch]$Package, [switch]$Dpi, [int]$TextSize, [string]$Out)
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
@@ -77,8 +77,10 @@ if ($Test -or $Live -or $Ui) {
     $report = Join-Path $bin 'selftest.txt'
     $a = @('--selftest', $report)
     if ($Live) { $a += '--live' }
-    if ($Ui) { $a += @('--ui', (Join-Path $bin $(if ($Dpi) { 'ui-dpi' } else { 'ui' }))) }
+    $uiName = $(if ($Dpi) { 'ui-dpi' } else { 'ui' }) + $(if ($TextSize) { "-text$TextSize" } else { '' })
+    if ($Ui) { $a += @('--ui', (Join-Path $bin $uiName)) }
     if ($Dpi) { $a += '--dpi' }
+    if ($TextSize) { $a += @('--text', "$TextSize") }   # Options > Text size, in percent
     $code = Invoke-Exe $exe $a
     Get-Content $report
     if ($code -ne 0) { throw 'Self-test failed' }

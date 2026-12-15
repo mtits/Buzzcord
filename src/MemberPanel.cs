@@ -22,7 +22,7 @@ namespace Buzzcord
         readonly Label title = new Label { Dock = DockStyle.Top, Height = 20, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(4, 0, 0, 0) };
         readonly Timer debounce = new Timer { Interval = 300 };
         readonly DateTime opened = DateTime.UtcNow;
-        static readonly Font fName = new Font("Tahoma", 8.25f), fSmall = new Font("Tahoma", 7.5f), fHeader = new Font("Tahoma", 7f, FontStyle.Bold);
+        static readonly Font fName = Dpi.F("Tahoma", 8.25f), fSmall = Dpi.F("Tahoma", 7.5f), fHeader = Dpi.F("Tahoma", 7f, FontStyle.Bold);
         const TextFormatFlags Flags = TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
 
         public MemberPanel(Session s, Channel channel)
@@ -31,7 +31,7 @@ namespace Buzzcord
             this.channel = channel;
             BackColor = Icons.Panel;
             Padding = new Padding(4, 4, 6, 4);
-            title.Font = new Font("Tahoma", 8.25f, FontStyle.Bold);
+            title.Font = Dpi.F("Tahoma", 8.25f, FontStyle.Bold);
             title.ForeColor = Icons.Purple;
             var border = new Panel { Dock = DockStyle.Fill, Padding = new Padding(1), BackColor = Icons.PurpleLight };
             border.Controls.Add(list);

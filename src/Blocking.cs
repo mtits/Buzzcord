@@ -116,7 +116,7 @@ namespace Buzzcord
             this.s = s;
             Text = "Blocked Users" + (s.Me != null ? " - " + s.Me.DisplayName : "");
             Icon = Icons.AppIcon(32);
-            Font = new Font("Tahoma", 8.25f);
+            Font = Dpi.F("Tahoma", 8.25f);
             Size = new Size(380, 440);
             MinimumSize = new Size(300, 260);
             StartPosition = FormStartPosition.CenterScreen;

@@ -238,7 +238,7 @@ namespace Buzzcord
             if (pending.TryGetValue(url, out waiters)) { waiters.Add(done); return; }
             pending[url] = new List<Action<Image>> { done };
             var ui = TaskScheduler.FromCurrentSynchronizationContext();
-            Api.GetBytes(url).ContinueWith(t =>
+            Fetch(url).ContinueWith(t =>
             {
                 Image result = null;
                 if (t.Status == TaskStatus.RanToCompletion)
@@ -254,6 +254,89 @@ namespace Buzzcord
                     if (result != null) foreach (var a in list) a(result);
                 }
             }, ui);
+        }
+
+        // ---- disk cache ----
+        // Avatars, server icons, emoji and game art have the picture's hash in their address, so a
+        // saved copy never goes stale: the list fills in from disk at start instead of the network.
+        // Attachments (signed links that expire, and big) aren't kept. Kept under 150 MB.
+
+        public static string CacheFolder { get { return Path.Combine(Settings.Folder, "cache", "images"); } }
+        const long CacheMax = 150L * 1024 * 1024, CacheTrimTo = 120L * 1024 * 1024;
+        static bool trimmed;
+
+        public static bool Cacheable(string url)
+        {
+            Uri u;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out u) || u.Scheme != "https") return false;
+            string host = u.Host.ToLowerInvariant(), path = u.AbsolutePath;
+            if (host == "i.scdn.co") return true;   // Spotify album art
+            if (host != "cdn.discordapp.com" && host != "media.discordapp.net") return false;
+            return path.StartsWith("/avatars/") || path.StartsWith("/icons/") || path.StartsWith("/emojis/") || path.StartsWith("/app-icons/")
+                || path.StartsWith("/app-assets/") || path.StartsWith("/embed/avatars/") || path.StartsWith("/guilds/") || path.StartsWith("/banners/")
+                || path.StartsWith("/avatar-decoration-presets/") || path.StartsWith("/stickers/");
+        }
+
+        public static string CachePath(string url)
+        {
+            using (var sha = System.Security.Cryptography.SHA1.Create())
+            {
+                var h = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(url));
+                return Path.Combine(CacheFolder, BitConverter.ToString(h).Replace("-", "").ToLowerInvariant());
+            }
+        }
+
+        static Task<byte[]> Fetch(string url)
+        {
+            if (!Cacheable(url)) return Api.GetBytes(url);
+            if (!trimmed) { trimmed = true; Task.Run(() => Trim()); }
+            string path = CachePath(url);
+            return Task.Run(() =>
+            {
+                try
+                {
+                    if (File.Exists(path))
+                    {
+                        try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); } catch (Exception) { }   // recently used
+                        return Task.FromResult(File.ReadAllBytes(path));
+                    }
+                }
+                catch (Exception) { }
+                return Api.GetBytes(url).ContinueWith(t =>
+                {
+                    var bytes = t.Result;   // a failed download stays failed (rethrows)
+                    try
+                    {
+                        Directory.CreateDirectory(CacheFolder);
+                        string tmp = path + ".tmp";
+                        File.WriteAllBytes(tmp, bytes);
+                        if (File.Exists(path)) File.Delete(tmp); else File.Move(tmp, path);
+                    }
+                    catch (Exception) { }
+                    return bytes;
+                });
+            });
+        }
+
+        // Oldest-used pictures go first once the folder passes 150 MB.
+        public static void Trim()
+        {
+            try
+            {
+                var dir = new DirectoryInfo(CacheFolder);
+                if (!dir.Exists) return;
+                var files = new List<FileInfo>(dir.GetFiles());
+                long total = 0;
+                foreach (var f in files) total += f.Length;
+                if (total <= CacheMax) return;
+                files.Sort((a, b) => a.LastWriteTimeUtc.CompareTo(b.LastWriteTimeUtc));
+                foreach (var f in files)
+                {
+                    if (total <= CacheTrimTo) break;
+                    try { long len = f.Length; f.Delete(); total -= len; } catch (Exception) { }
+                }
+            }
+            catch (Exception ex) { Program.Log("image cache trim: " + ex.Message); }
         }
 
         public static Image Peek(string url)

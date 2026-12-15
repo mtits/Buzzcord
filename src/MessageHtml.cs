@@ -12,7 +12,7 @@ namespace Buzzcord
     public static class MessageHtml
     {
         // The chat page with the current theme's colours; setTheme() swaps them live.
-        public static string Page { get { return PageTemplate.Replace("/*THEME*/", Theme.ChatCss()); } }
+        public static string Page { get { return Dpi.Css(PageTemplate).Replace("/*THEME*/", Theme.ChatCss()); } }
 
         const string PageTemplate = @"<!DOCTYPE html>
 <html><head><meta http-equiv=""X-UA-Compatible"" content=""IE=edge""><meta charset=""utf-8"">
@@ -193,7 +193,8 @@ function setTheme(css){document.getElementById('theme').textContent=css;}
         {
             string uri = string.IsNullOrEmpty(emoji) ? null : Emoji.DataUri(emoji, px);
             if (uri == null) return null;
-            return "<img class=\"emo\" src=\"" + uri + "\" alt=\"" + E(emoji) + "\" width=\"" + px + "\" height=\"" + px
+            int shown = Dpi.Px(px);
+            return "<img class=\"emo\" src=\"" + uri + "\" alt=\"" + E(emoji) + "\" width=\"" + shown + "\" height=\"" + shown
                 + "\" style=\"vertical-align:" + (px > 24 ? "middle" : "-4px") + ";margin:0 1px\">";
         }
 

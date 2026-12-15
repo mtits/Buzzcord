@@ -40,10 +40,10 @@ namespace Buzzcord
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
             ClientSize = new Size(300, 126);
-            Font = new Font("Tahoma", 8.25f);
+            Font = Dpi.F("Tahoma", 8.25f);
             BackColor = Theme.Window;
-            var answer = new Button { Text = "Answer", Size = new Size(88, 30), Location = new Point(110, 86), BackColor = Color.FromArgb(0x2E, 0xA0, 0x43), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Font = new Font("Tahoma", 9f, FontStyle.Bold) };
-            var ignore = new Button { Text = "Ignore", Size = new Size(88, 30), Location = new Point(204, 86), BackColor = Color.FromArgb(0xC8, 0x3A, 0x3A), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Font = new Font("Tahoma", 9f, FontStyle.Bold) };
+            var answer = new Button { Text = "Answer", Size = new Size(88, 30), Location = new Point(110, 86), BackColor = Color.FromArgb(0x2E, 0xA0, 0x43), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Font = Dpi.F("Tahoma", 9f, FontStyle.Bold) };
+            var ignore = new Button { Text = "Ignore", Size = new Size(88, 30), Location = new Point(204, 86), BackColor = Color.FromArgb(0xC8, 0x3A, 0x3A), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Font = Dpi.F("Tahoma", 9f, FontStyle.Bold) };
             answer.FlatAppearance.BorderSize = ignore.FlatAppearance.BorderSize = 0;
             answer.Click += async (o, e) =>
             {
@@ -95,7 +95,7 @@ namespace Buzzcord
             else using (var br = new SolidBrush(Theme.Placeholder)) g.FillRectangle(br, avatar);
             using (var pen = new Pen(Color.FromArgb(0xB0, 0x90, 0x20))) g.DrawRectangle(pen, avatar);
             VoiceBar.DrawSpeaker(g, Dpi.R(78, 16, 16, 16), Color.FromArgb(0x2E, 0xA0, 0x43));
-            using (var bold = new Font("Arial", 11f, FontStyle.Bold))
+            using (var bold = Dpi.F("Arial", 11f, FontStyle.Bold))
                 TextRenderer.DrawText(g, session.ChannelTitle(channel), bold, new Rectangle(Dpi.S(98), Dpi.S(14), ClientSize.Width - Dpi.S(106), Dpi.S(20)), Theme.Text, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             TextRenderer.DrawText(g, channel.IsGroup ? "Your group is calling..." : "is calling you...", Font, new Rectangle(Dpi.S(78), Dpi.S(40), ClientSize.Width - Dpi.S(86), Dpi.S(16)), Theme.SubText, TextFormatFlags.NoPrefix);
             TextRenderer.DrawText(g, "Voice call", Font, Dpi.R(12, 94, 90, 16), Theme.SubText, TextFormatFlags.NoPrefix);
@@ -129,7 +129,7 @@ namespace Buzzcord
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            Font = new Font("Tahoma", 8.25f);
+            Font = Dpi.F("Tahoma", 8.25f);
             ClientSize = new Size(310, 545);
             KeyPreview = true;
 
@@ -196,7 +196,7 @@ namespace Buzzcord
 
         static Label Heading(string text)
         {
-            return new Label { Text = text, AutoSize = true, Font = new Font("Tahoma", 8.25f, FontStyle.Bold), ForeColor = Icons.Purple, Margin = new Padding(0, 8, 0, 3) };
+            return new Label { Text = text, AutoSize = true, Font = Dpi.F("Tahoma", 8.25f, FontStyle.Bold), ForeColor = Icons.Purple, Margin = new Padding(0, 8, 0, 3) };
         }
 
         static void Select(ComboBox box, string name)

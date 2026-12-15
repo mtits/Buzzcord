@@ -217,6 +217,7 @@ namespace Buzzcord
         {
             var sb = new StringBuilder();
             sb.Append("html,body{background:").Append(Hex(Window)).Append(";color:").Append(Hex(Text)).Append(";}");
+
             sb.Append("a{color:").Append(Hex(Link)).Append(";}");
             sb.Append(".m:hover{background:").Append(Hex(Hover)).Append(";}");
             sb.Append(".t,.ed{color:").Append(Hex(SubText)).Append(";}");

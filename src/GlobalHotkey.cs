@@ -198,7 +198,7 @@ namespace Buzzcord
             MinimizeBox = MaximizeBox = false;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
-            Font = new Font("Tahoma", 8.25f);
+            Font = Dpi.F("Tahoma", 8.25f);
             ClientSize = new Size(324, 170);
             KeyPreview = true;
 

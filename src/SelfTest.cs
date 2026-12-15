@@ -28,7 +28,10 @@ namespace Buzzcord
             string uiDir = ui >= 0 && ui + 1 < args.Length ? args[ui + 1] : null;
             // --dpi: render as a system-DPI-aware app on this screen (150% on a 4K monitor, say).
             bool dpi = Array.IndexOf(args, "--dpi") >= 0;
-            if (dpi) Dpi.ForTest(true);
+            // --text 130: render with Options > Text size set (in percent).
+            int text = Array.IndexOf(args, "--text");
+            Settings.SetInt("TextSize", text >= 0 && text + 1 < args.Length ? int.Parse(args[text + 1]) : 100);
+            Dpi.ForTest(dpi);
 
             Check("JSON round trip", JsonRoundTrip);
             Check("Message HTML escapes and formats", MarkupTest);
@@ -64,6 +67,8 @@ namespace Buzzcord
             Check("Uploads: attaching within the limit, 10 files at most", UploadCheckTest);
             Check("Paste: files, text, and pictures in their own format (GIF stays GIF)", PasteTest);
             Check("Updates: swapping files and rolling back", UpdateApplyTest);
+            Check("Ctrl+K: best matches first", QuickSwitchScoreTest);
+            Check("Picture cache: only addresses that never change", ImageCacheRulesTest);
             Check("Donate QR codes", DonateQrTest);
             Check("Shortcut and startup command", LaunchCommandTest);
             Check("Voice: AES-GCM", GcmTest);
@@ -96,7 +101,8 @@ namespace Buzzcord
                 Check("Updates: GitHub's latest release", UpdateLiveTest);
             }
             if (uiDir != null) Check("Render windows", () => RenderUi(uiDir));
-            if (dpi) Dpi.ForTest(false);
+            Settings.SetInt("TextSize", 100);
+            Dpi.ForTest(false);
 
             report.AppendLine(failures == 0 ? "ALL PASSED" : failures + " FAILED");
             File.WriteAllText(reportPath, report.ToString());
@@ -515,9 +521,9 @@ namespace Buzzcord
 
             var s = FakeSession();
             string html = MessageHtml.Content(s, "gg \U0001F525 `\U0001F600 in code`");
-            Assert(html.Contains("<img class=\"emo\"") && html.Contains("width=\"20\""), "emoji in text not drawn in color: " + html.Substring(0, Math.Min(200, html.Length)));
+            Assert(html.Contains("<img class=\"emo\"") && html.Contains("width=\"" + Dpi.Px(20) + "\""), "emoji in text not drawn in color: " + html.Substring(0, Math.Min(200, html.Length)));
             Assert(html.Contains("<code>&#128512; in code</code>") || html.Contains("<code>\U0001F600 in code</code>"), "emoji in code changed");
-            Assert(MessageHtml.Content(s, "\U0001F525\U0001F525").Contains("width=\"44\""), "emoji-only message not big");
+            Assert(MessageHtml.Content(s, "\U0001F525\U0001F525").Contains("width=\"" + Dpi.Px(44) + "\""), "emoji-only message not big");
             return yellow + " yellow px";
         }
 
@@ -559,6 +565,32 @@ namespace Buzzcord
             Assert(refused && !File.Exists(Path.Combine(Path.GetTempPath(), "evil.txt")), "path escape not refused");
             Directory.Delete(dir, true);
             if (Directory.Exists(dir + "-bad")) Directory.Delete(dir + "-bad", true);
+            return null;
+        }
+
+        static string QuickSwitchScoreTest()
+        {
+            Assert(QuickSwitchForm.Score("general", "gen") == 3, "start of the name");
+            Assert(QuickSwitchForm.Score("off-topic", "top") == 2, "start of a word");
+            Assert(QuickSwitchForm.Score("Mega Man", "man") == 2, "start of a later word, any case");
+            Assert(QuickSwitchForm.Score("Romana", "man") == 1, "inside a word");
+            Assert(QuickSwitchForm.Score("general", "xyz") == 0, "no match");
+            Assert(QuickSwitchForm.Score(null, "a") == 0 && QuickSwitchForm.Score("a", "") == 0, "nothing to match");
+            return null;
+        }
+
+        static string ImageCacheRulesTest()
+        {
+            Assert(ImageCache.Cacheable("https://cdn.discordapp.com/avatars/1/abc.png?size=64"), "avatars");
+            Assert(ImageCache.Cacheable("https://cdn.discordapp.com/icons/1/abc.png?size=32"), "server icons");
+            Assert(ImageCache.Cacheable("https://cdn.discordapp.com/emojis/1.png"), "emoji");
+            Assert(ImageCache.Cacheable("https://i.scdn.co/image/ab67"), "Spotify art");
+            Assert(!ImageCache.Cacheable("https://cdn.discordapp.com/attachments/1/2/cat.png?ex=1&hm=2"), "attachments expire");
+            Assert(!ImageCache.Cacheable("https://media.discordapp.net/attachments/1/2/cat.png"), "attachment previews expire");
+            Assert(!ImageCache.Cacheable("http://cdn.discordapp.com/avatars/1/abc.png"), "plain http");
+            Assert(!ImageCache.Cacheable("https://example.com/avatars/1.png"), "other sites");
+            Assert(ImageCache.CachePath("https://cdn.discordapp.com/avatars/1/a.png") != ImageCache.CachePath("https://cdn.discordapp.com/avatars/1/b.png"), "one file per picture");
+            Assert(ImageCache.CachePath("x").StartsWith(Settings.Folder), "cache lives in Buzzcord's own folder");
             return null;
         }
 
@@ -1475,6 +1507,24 @@ namespace Buzzcord
             UnreadForm.Open(app);
             Pump(3000);
             foreach (Form f in Application.OpenForms) if (f is UnreadForm) { Capture(f, Path.Combine(dir, "unread.png")); f.Close(); break; }
+            // "typing..." under a friend who's typing to you in a DM.
+            s.Inject("TYPING_START", Json.O("channel_id", "500", "user_id", s.PrivateChannels["500"].RecipientIds[0]));
+            Pump(600);
+            Capture(list, Path.Combine(dir, "buddylist-typing.png"));
+            // Ctrl+K: recent chats, then a search.
+            QuickSwitchForm.KeepOpenForTest = true;
+            QuickSwitchForm.Open(app, list);
+            Pump(800);
+            foreach (Form f in Application.OpenForms)
+                if (f is QuickSwitchForm)
+                {
+                    Capture(f, Path.Combine(dir, "quick-switch.png"));
+                    ((QuickSwitchForm)f).SearchForTest("g");
+                    Pump(500);
+                    Capture(f, Path.Combine(dir, "quick-switch-search.png"));
+                    f.Close();
+                    break;
+                }
             app.Windows.Remove(list);
             chat.Close();
             list.Exiting = true;

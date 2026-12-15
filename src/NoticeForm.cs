@@ -30,7 +30,7 @@ namespace Buzzcord
         {
             Text = "Welcome to Buzzcord";
             Icon = Icons.AppIcon(32);
-            Font = new Font("Tahoma", 8.25f);
+            Font = Dpi.F("Tahoma", 8.25f);
             BackColor = Icons.Panel;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -44,10 +44,10 @@ namespace Buzzcord
                 Icons.FillHeader(e.Graphics, header.ClientRectangle);
                 e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
                 using (var logo = Icons.AppBitmap(Dpi.S(44))) e.Graphics.DrawImage(logo, Dpi.S(12), Dpi.S(10), logo.Width, logo.Height);
-                using (var f = new Font("Arial", 15f, FontStyle.Bold | FontStyle.Italic))
+                using (var f = Dpi.F("Arial", 15f, FontStyle.Bold | FontStyle.Italic))
                 using (var br = new SolidBrush(Icons.Purple))
                     e.Graphics.DrawString("Before you sign in", f, br, Dpi.S(62), Dpi.S(8));
-                using (var f = new Font("Tahoma", 8f))
+                using (var f = Dpi.F("Tahoma", 8f))
                 using (var br = new SolidBrush(Theme.Dim))
                     e.Graphics.DrawString("Please read this once.", f, br, Dpi.S(64), Dpi.S(38));
             };

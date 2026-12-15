@@ -206,7 +206,7 @@ namespace Buzzcord
         {
             Text = title;
             Icon = Icons.AppIcon(32);
-            Font = new Font("Tahoma", 8.25f);
+            Font = Dpi.F("Tahoma", 8.25f);
             ClientSize = new Size(320, 360);
             StartPosition = FormStartPosition.CenterParent;
             MinimizeBox = MaximizeBox = false;

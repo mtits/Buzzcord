@@ -31,9 +31,9 @@ namespace Buzzcord
         readonly RowList list = new RowList { Dock = DockStyle.Fill };
         readonly BufferedPanel header = new BufferedPanel { Dock = DockStyle.Top, Height = 78 };
         readonly HashSet<string> shownUsers = new HashSet<string>();
-        static readonly Font fName = new Font("Tahoma", 8.25f), fNameBold = new Font("Tahoma", 8.25f, FontStyle.Bold),
-            fSmall = new Font("Tahoma", 7.5f), fCategory = new Font("Tahoma", 6.75f, FontStyle.Bold),
-            fLink = new Font("Tahoma", 7.5f, FontStyle.Underline);
+        static readonly Font fName = Dpi.F("Tahoma", 8.25f), fNameBold = Dpi.F("Tahoma", 8.25f, FontStyle.Bold),
+            fSmall = Dpi.F("Tahoma", 7.5f), fCategory = Dpi.F("Tahoma", 6.75f, FontStyle.Bold),
+            fLink = Dpi.F("Tahoma", 7.5f, FontStyle.Underline), fTyping = Dpi.F("Tahoma", 7.5f, FontStyle.Italic);
         const TextFormatFlags TextFlags = TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix
             | TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.NoPadding;
         const TextFormatFlags MeasureFlags = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
@@ -43,6 +43,7 @@ namespace Buzzcord
         readonly Timer rebuildTimer = new Timer { Interval = 400 };
         readonly Timer tick = new Timer { Interval = 1000 };
         readonly HashSet<string> collapsed = new HashSet<string>();
+        readonly Dictionary<string, DateTime> typingUntil = new Dictionary<string, DateTime>();   // user id -> when "typing..." goes
         readonly Dictionary<string, ChatForm> chats = new Dictionary<string, ChatForm>();
         readonly ContextMenuStrip statusMenu = new ContextMenuStrip();
         Rectangle statusLinkRect, customLinkRect, gameLinkRect;
@@ -80,7 +81,7 @@ namespace Buzzcord
             this.app = app;
             Text = "Buzzcord";
             Icon = Icons.AppIcon(32);
-            Font = new Font("Tahoma", 8.25f);
+            Font = Dpi.F("Tahoma", 8.25f);
             BackColor = Icons.Panel;
             MinimumSize = new Size(230, 360);
             StartPosition = FormStartPosition.Manual;
@@ -131,7 +132,7 @@ namespace Buzzcord
             strip.Items.Add(state);
 
             // Search box over the list; filters friends, chats and channels as you type.
-            search.Font = new Font("Tahoma", 9f);
+            search.Font = Dpi.F("Tahoma", 9f);
             search.TextChanged += (s, e) => { filter = search.Text.Trim(); Rebuild(); };
             search.KeyDown += (s, e) =>
             {
@@ -173,7 +174,11 @@ namespace Buzzcord
             Dpi.Fit(this);
             LoadBounds();
             rebuildTimer.Tick += (s, e) => { rebuildTimer.Stop(); if (dirty) Rebuild(); };
-            tick.Tick += (s, e) => { if (card.Height > 0) card.Invalidate(); };
+            tick.Tick += (s, e) =>
+            {
+                if (card.Height > 0) card.Invalidate();
+                if (typingUntil.Count > 0 && PruneTyping()) list.Invalidate();
+            };
             tick.Start();
 
             Session.Ready += () => { Text = "Buzzcord - " + Session.Me.DisplayName; Rebuild(); header.Invalidate(); };
@@ -212,7 +217,18 @@ namespace Buzzcord
             Session.MessageCreated += OnMessage;
             Session.MessageUpdated += m => { ChatForm c; if (chats.TryGetValue(m.Str("channel_id"), out c)) c.Updated(m); };
             Session.MessageDeleted += (cid, mid) => { ChatForm c; if (chats.TryGetValue(cid, out c)) c.Deleted(mid); };
-            Session.Typing += (cid, uid) => { ChatForm c; if (chats.TryGetValue(cid, out c)) c.SomeoneTyping(uid); };
+            Session.Typing += (cid, uid) =>
+            {
+                ChatForm c;
+                if (chats.TryGetValue(cid, out c)) c.SomeoneTyping(uid);
+                // In a DM: "typing..." under their name in the list, for 10 seconds or until the message lands.
+                Channel dm;
+                if (Session.PrivateChannels.TryGetValue(cid, out dm) && dm.IsDm && (Session.Me == null || uid != Session.Me.Id))
+                {
+                    typingUntil[uid] = DateTime.UtcNow.AddSeconds(10);
+                    list.Invalidate();
+                }
+            };
             Session.SignedOut += () =>
             {
                 MessageBox.Show(this, "Discord signed this account out (the token stopped working). Sign in again with Messenger > Add account.", "Buzzcord");
@@ -296,6 +312,7 @@ namespace Buzzcord
             var messenger = new ToolStripMenuItem("&Messenger");
             messenger.DropDownItems.Add(new ToolStripMenuItem("Add a &Friend...", AddIcon(), (s, e) => AddFriend(null)) { ShortcutKeys = Keys.Control | Keys.N });
             messenger.DropDownItems.Add(new ToolStripMenuItem("&Search", null, (s, e) => { search.Focus(); search.SelectAll(); }) { ShortcutKeys = Keys.Control | Keys.F });
+            messenger.DropDownItems.Add(new ToolStripMenuItem("&Jump to a chat...", null, (s, e) => QuickSwitchForm.Open(app, this)) { ShortcutKeys = Keys.Control | Keys.K });
             messenger.DropDownItems.Add(new ToolStripMenuItem("&Mentions && notifications", null, (s, e) => ShowAlerts()) { ShortcutKeys = Keys.Control | Keys.M });
             messenger.DropDownItems.Add(new ToolStripMenuItem("&Unread messages", null, (s, e) => UnreadForm.Open(app)) { ShortcutKeys = Keys.Control | Keys.Shift | Keys.U });
             messenger.DropDownItems.Add("&Blocked users...", null, (s, e) => BlockedForm.Open(Session));
@@ -343,6 +360,7 @@ namespace Buzzcord
                 for (int i = 0; i < 3; i++) ((ToolStripMenuItem)theme.DropDownItems[i]).Checked = new[] { "system", "light", "dark" }[i] == Theme.Mode;
             };
             options.DropDownItems.Add(theme);
+            options.DropDownItems.Add(TextSizeMenu());
             options.DropDownItems.Add("&Arrange groups...", null, (s, e) => ArrangeGroupsForm.Open(this));
             options.DropDownItems.Add("&Voice settings...", null, (s, e) => { using (var f = new VoiceSettingsForm()) f.ShowDialog(this); });
             options.DropDownItems.Add(AutoAwayMenu());
@@ -378,6 +396,32 @@ namespace Buzzcord
             menu.Items.AddRange(new ToolStripItem[] { messenger, status, options, help });
             Dpi.Icons(statusMenu);
             MainMenuStrip = menu;
+        }
+
+        // Options > Text size: all of Buzzcord a little smaller or bigger, on top of the Windows
+        // scale setting. Windows are built at one size, so it applies after a restart.
+        ToolStripMenuItem TextSizeMenu()
+        {
+            var menu = new ToolStripMenuItem("Te&xt size");
+            foreach (int size in Dpi.TextSizes)
+            {
+                int value = size;
+                string label = value == 90 ? "Small (90%)" : value == 100 ? "Normal" : value == 115 ? "Large (115%)" : "Larger (130%)";
+                menu.DropDownItems.Add(new ToolStripMenuItem(label, null, (s, e) =>
+                {
+                    if (value == Settings.GetInt("TextSize", 100)) return;
+                    Settings.SetInt("TextSize", value);
+                    Settings.Save();
+                    if (MessageBox.Show(this, "The new text size applies when Buzzcord starts again.\n\nRestart Buzzcord now?", "Text size",
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) app.Restart();
+                }));
+            }
+            menu.DropDownOpening += (s, e) =>
+            {
+                int current = Settings.GetInt("TextSize", 100);
+                for (int i = 0; i < Dpi.TextSizes.Length; i++) ((ToolStripMenuItem)menu.DropDownItems[i]).Checked = Dpi.TextSizes[i] == current;
+            };
+            return menu;
         }
 
         // Options > Auto-Away: Off, 5, 10, 15 or 30 idle minutes, and whether locking Windows counts.
@@ -453,14 +497,14 @@ namespace Buzzcord
             using (var pen = new Pen(Color.FromArgb(0xB0, 0x90, 0x20))) g.DrawRectangle(pen, avatarRect);
 
             int x = S(74);
-            using (var bold = new Font("Arial", 10f, FontStyle.Bold))
+            using (var bold = Dpi.F("Arial", 10f, FontStyle.Bold))
                 using (var br = new SolidBrush(Theme.Text)) g.DrawString(me != null ? me.DisplayName : "Signing in...", bold, br, x, S(7));
 
             // Auto-Away shows here without changing the status you picked.
             bool away = Session.AutoAwayOn && Session.Status == "online";
             g.DrawImage(Icons.Status(Session.ShownStatus, S(14)), x, S(27), S(14), S(14));
             string label = (away ? "Away (idle)" : Icons.StatusLabel(Session.Status)) + " ▾";
-            using (var link = new Font("Tahoma", 8.25f, FontStyle.Underline))
+            using (var link = Dpi.F("Tahoma", 8.25f, FontStyle.Underline))
             {
                 var sz = g.MeasureString(label, link);
                 using (var br = new SolidBrush(Theme.Link)) g.DrawString(label, link, br, x + S(16), S(27));
@@ -468,7 +512,7 @@ namespace Buzzcord
             }
 
             string custom = string.IsNullOrEmpty(Session.CustomStatusText) ? "[set a status message]" : Session.CustomStatusText;
-            using (var f = new Font("Tahoma", 8f, FontStyle.Italic))
+            using (var f = Dpi.F("Tahoma", 8f, FontStyle.Italic))
             {
                 var rect = new RectangleF(x, S(43), header.Width - x - S(6), S(15));
                 using (var br = new SolidBrush(string.IsNullOrEmpty(Session.CustomStatusText) ? Theme.SubText : Theme.Dim)) g.DrawString(custom, f, br, rect, Ellipsis());
@@ -482,7 +526,7 @@ namespace Buzzcord
             if (hiddenByDiscord) sharing += " (friends can't see it)";
             gameLinkRect = Rectangle.Empty;
             if (sharing != null)
-                using (var f = new Font("Tahoma", 8f, hiddenByDiscord ? FontStyle.Underline : FontStyle.Regular))
+                using (var f = Dpi.F("Tahoma", 8f, hiddenByDiscord ? FontStyle.Underline : FontStyle.Regular))
                 using (var br = new SolidBrush(hiddenByDiscord ? Color.FromArgb(0xD0, 0x30, 0x30) : Icons.Purple))
                 {
                     var rect = new RectangleF(x, S(58), header.Width - x - S(6), S(15));
@@ -1003,7 +1047,10 @@ namespace Buzzcord
                         if (mentions > 0) name += " (" + mentions + ")";
                         DrawText(g, name, unread ? fNameBold : fName, unread ? Icons.Purple : Theme.Text, textX, b.Y + S(3), textW, S(15));
                         string line = p.Summary;
-                        if (line != null)
+                        bool typing = r.Id != null && typingUntil.ContainsKey(r.Id);
+                        if (typing)
+                            DrawText(g, "typing...", fTyping, Icons.Purple, textX, b.Y + S(19), textW, S(14));
+                        else if (line != null)
                             DrawText(g, line, fSmall, p.MainActivity != null ? Playing : Theme.SubText, textX, b.Y + S(19), textW, S(14));
                         if (r.Id != null)
                         {
@@ -1240,6 +1287,16 @@ namespace Buzzcord
             return addIcon;
         }
 
+        // Drops "typing..." that ran out; true if any did.
+        bool PruneTyping()
+        {
+            var now = DateTime.UtcNow;
+            var done = new List<string>();
+            foreach (var t in typingUntil) if (t.Value <= now) done.Add(t.Key);
+            foreach (var id in done) typingUntil.Remove(id);
+            return done.Count > 0;
+        }
+
         bool UnreadDmWith(string userId)
         {
             foreach (var c in Session.PrivateChannels.Values)
@@ -1270,6 +1327,7 @@ namespace Buzzcord
             string cid = m.Str("channel_id");
             var author = m.Obj("author");
             bool mine = author != null && Session.Me != null && author.Str("id") == Session.Me.Id;
+            if (author != null && typingUntil.Remove(author.Str("id") ?? "")) list.Invalidate();
             var c = Session.FindChannel(cid);
             ChatForm chat;
             chats.TryGetValue(cid, out chat);
@@ -1413,7 +1471,7 @@ namespace Buzzcord
             else
             {
                 using (var br = new SolidBrush(Icons.GroupBack)) g.FillRectangle(br, art);
-                using (var ef = new Font("Segoe UI Emoji", 22f)) using (var br = new SolidBrush(Theme.SubText)) g.DrawString("\U0001F3AE", ef, br, art.X + Dpi.S(10), art.Y + Dpi.S(12));
+                using (var ef = Dpi.F("Segoe UI Emoji", 22f)) using (var br = new SolidBrush(Theme.SubText)) g.DrawString("\U0001F3AE", ef, br, art.X + Dpi.S(10), art.Y + Dpi.S(12));
                 if (large != null) ImageCache.Get(large, i => Invalidate());
             }
             var assets = activity.Obj("assets");
@@ -1440,8 +1498,8 @@ namespace Buzzcord
             int x = art.Right + Dpi.S(8);
             float w = frame.Right - x - Dpi.S(4);
             var fmt = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter };
-            using (var bold = new Font("Tahoma", 8.25f, FontStyle.Bold))
-            using (var normal = new Font("Tahoma", 7.75f))
+            using (var bold = Dpi.F("Tahoma", 8.25f, FontStyle.Bold))
+            using (var normal = Dpi.F("Tahoma", 7.75f))
             using (var purple = new SolidBrush(Icons.Purple))
             {
                 g.DrawString(Presence.Describe(activity), bold, purple, new RectangleF(x, Dpi.S(10), w, Dpi.S(15)), fmt);
@@ -1493,7 +1551,7 @@ namespace Buzzcord
             using (var f = new Form
             {
                 Text = title, FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false,
-                StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(320, 96), Font = new Font("Tahoma", 8.25f), ShowInTaskbar = false
+                StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(320, 96), Font = Dpi.F("Tahoma", 8.25f), ShowInTaskbar = false
             })
             {
                 var l = new Label { Text = label, Location = new Point(10, 10), AutoSize = true };

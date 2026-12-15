@@ -44,7 +44,7 @@ namespace Buzzcord
             this.app = app;
             Text = "Unread Messages";
             Icon = Icons.AppIcon(32);
-            Font = new Font("Tahoma", 8.25f);
+            Font = Dpi.F("Tahoma", 8.25f);
             Size = new Size(480, 540);
             MinimumSize = new Size(360, 260);
             StartPosition = FormStartPosition.CenterScreen;
@@ -113,7 +113,7 @@ namespace Buzzcord
                     rows.Controls.Add(new Label
                     {
                         Text = (w.Session.Me != null ? w.Session.Me.DisplayName : "Account") + " (" + n + ")",
-                        Font = new Font("Tahoma", 8.25f, FontStyle.Bold), ForeColor = Theme.Accent, BackColor = Theme.GroupBack,
+                        Font = Dpi.F("Tahoma", 8.25f, FontStyle.Bold), ForeColor = Theme.Accent, BackColor = Theme.GroupBack,
                         AutoSize = false, Width = RowWidth, Height = S(22), Padding = Dpi.Pad(8, 4, 0, 0), Margin = new Padding(0)
                     });
                 }
@@ -135,8 +135,8 @@ namespace Buzzcord
 
             var row = new Panel { Width = RowWidth, Margin = new Padding(0), Padding = Dpi.Pad(10, 6, 10, 6), BackColor = Theme.Window };
             int y = S(6);
-            var title = new Label { Text = TitleOf(s, c, d), Font = new Font("Tahoma", 9f, FontStyle.Bold), ForeColor = Theme.Text, AutoSize = false, AutoEllipsis = true, Location = new Point(S(10), y), Height = S(18) };
-            var badge = new Label { Text = count.ToString(), Font = new Font("Tahoma", 7.5f, FontStyle.Bold), ForeColor = Color.White, BackColor = Color.FromArgb(0xD8, 0x2C, 0x2C), AutoSize = true, Padding = Dpi.Pad(3, 0, 3, 0) };
+            var title = new Label { Text = TitleOf(s, c, d), Font = Dpi.F("Tahoma", 9f, FontStyle.Bold), ForeColor = Theme.Text, AutoSize = false, AutoEllipsis = true, Location = new Point(S(10), y), Height = S(18) };
+            var badge = new Label { Text = count.ToString(), Font = Dpi.F("Tahoma", 7.5f, FontStyle.Bold), ForeColor = Color.White, BackColor = Color.FromArgb(0xD8, 0x2C, 0x2C), AutoSize = true, Padding = Dpi.Pad(3, 0, 3, 0) };
             var when = new Label { Text = When(c != null && c.LastMessageId != null ? c.LastMessageId : d != null ? d.LastId : null), ForeColor = Theme.SubText, AutoSize = true };
             row.Controls.AddRange(new Control[] { title, badge, when });
             y += S(20);

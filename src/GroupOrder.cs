@@ -74,7 +74,7 @@ namespace Buzzcord
         {
             Text = "Arrange groups";
             Icon = Icons.AppIcon(32);
-            Font = new Font("Tahoma", 8.25f);
+            Font = Dpi.F("Tahoma", 8.25f);
             BackColor = Icons.Panel;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;

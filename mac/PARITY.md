@@ -85,7 +85,16 @@ missing here. Fill in the "Windows since 2026-11-02" list and the Mac side gets 
 - **Theme choice:** Options > Theme (Match Windows, Light, Dark). The Mac follows the system appearance only.
 - Neither version has video calls or screen share. (This list used to say only the Mac lacked them; Windows doesn't have them either.)
 
-## Windows since 2026-11-02
+## Windows 1.6.0 (2026-12-15): candidates for the Mac
+
+- **Display scaling (Windows only, nothing to port):** Windows was PerMonitorV2 but laid out in fixed pixels, so at 150% on a 4K screen text spilled out of rows and boxes. Now system-DPI aware (`app.manifest`, `Native.TrySystemDpi`) with every pixel size through `Dpi.S()` and `Dpi.Fit(form)`; the IE chat pages follow via `FEATURE_96DPI_PIXEL` (`Native.SetBrowserDpi`). macOS scales Retina by itself.
+- **Options > Text size:** Small (90%), Normal, Large (115%), Larger (130%), on top of the Windows scale; applies after a restart (offers one). Fonts through `Dpi.F`, layout through `Dpi.S`, the chat pages' CSS px through `Dpi.Css`. Setting `TextSize` (percent). Mac candidate: the same menu, scaling the AppKit fonts and the WebView's CSS.
+- **"typing..." in the buddy list:** under a friend's name (in place of their status line) while they type to you in a DM, for 10 s or until their message arrives. `BuddyListForm` (`typingUntil`, `PruneTyping`).
+- **Ctrl+K, Jump to a chat:** a small search box over the buddy list or any chat; friends, DMs, groups and server channels across every signed-in account; ranked name-start > word-start > anywhere, ties by most recent; empty shows recent chats; Enter opens, Esc closes. Messenger > Jump to a chat. `QuickSwitch.cs`. Mac candidate: Command+K.
+- **Ctrl+Tab / Ctrl+Shift+Tab** between open chat windows (`ChatForm.NextChat`). Mac: Command+` already cycles an app's windows.
+- **Picture disk cache:** avatars, server icons, emoji, stickers, game art and Spotify art (addresses that contain the picture's hash, so a saved copy never goes stale) are kept in `%APPDATA%\Buzzcord\cache\images`, least recently used trimmed past 150 MB; attachments aren't kept. `ImageCache.Fetch/Cacheable/Trim` in `Icons.cs`. Mac candidate: `URLCache` with a disk size, or the same folder scheme.
+
+## Windows since 2026-11-02 (as of 1.5.0)
 
 Nothing. The newest change in `src/` is from 2026-11-02 09:11 (Philippine time), the profile game Board, and the Mac port already has the Board, so the copy it was written from was current. The repo's `src/` (added in the `windows-source` PR) is the same code.
 

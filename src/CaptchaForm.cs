@@ -61,7 +61,7 @@ namespace Buzzcord
             this.challenge = challenge;
             Text = "Buzzcord - Quick check";
             Icon = Icons.AppIcon(32);
-            Font = new Font("Tahoma", 8.25f);
+            Font = Dpi.F("Tahoma", 8.25f);
             BackColor = Icons.Panel;
             ClientSize = new Size(420, 640);
             StartPosition = FormStartPosition.CenterScreen;

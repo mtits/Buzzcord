@@ -49,7 +49,7 @@ namespace Buzzcord
             this.guildId = guildId;
             Text = s.NameOf(userId) + " - Profile";
             Icon = Icons.AppIcon(32);
-            Font = new Font("Tahoma", 8.25f);
+            Font = Dpi.F("Tahoma", 8.25f);
             BackColor = Icons.Panel;
             ClientSize = new Size(380, 600);
             MinimumSize = new Size(320, 420);
@@ -361,7 +361,7 @@ namespace Buzzcord
             string banner = Banner();
 
             var sb = new StringBuilder();
-            sb.Append(@"<!DOCTYPE html><html><head><meta http-equiv=""X-UA-Compatible"" content=""IE=edge""><meta charset=""utf-8""><style>
+            sb.Append(Dpi.Css(@"<!DOCTYPE html><html><head><meta http-equiv=""X-UA-Compatible"" content=""IE=edge""><meta charset=""utf-8""><style>
 html,body{margin:0;padding:0;background:#fff;}
 body{font:12px Tahoma,Arial,sans-serif;color:#000;word-wrap:break-word;}
 a{color:#2a3ec0;}
@@ -391,7 +391,7 @@ code{font:11px Consolas,monospace;background:#f0eef4;}
 .gd .gn{display:block;font-weight:bold;}
 .gd .gc{display:block;margin-top:2px;}
 .gph{display:inline-block;background:#e5e0f0;}
-</style><style>" + Theme.ChatCss() + "</style></head><body>");
+</style><style>") + Theme.ChatCss() + "</style></head><body>");
 
             sb.Append("<div class=\"banner\"");
             if (banner != null)
