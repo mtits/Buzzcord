@@ -8,7 +8,7 @@ namespace Buzzcord
     // The order of the buddy list's groups, shared by all accounts. Options > Arrange groups.
     public static class GroupOrder
     {
-        public static readonly string[] Default = { "Favorites", "Recent", "Groups", "Friends", "Offline", "Servers", "Requests" };
+        public static readonly string[] Default = { "Favorites", "Recent", "Groups", "Playing", "Friends", "Offline", "Servers", "Requests" };
         public static event Action Changed;
 
         public static string Label(string key)
@@ -18,6 +18,7 @@ namespace Buzzcord
                 case "Favorites": return "Favorites";
                 case "Recent": return "Recent chats";
                 case "Groups": return "Group chats";
+                case "Playing": return "Playing now";
                 case "Friends": return "Friends (online)";
                 case "Offline": return "Offline friends";
                 case "Servers": return "Servers";
