@@ -94,6 +94,10 @@ missing here. Fill in the "Windows since 2026-11-02" list and the Mac side gets 
 - **Ctrl+Tab / Ctrl+Shift+Tab** between open chat windows (`ChatForm.NextChat`). Mac: Command+` already cycles an app's windows.
 - **Picture disk cache:** avatars, server icons, emoji, stickers, game art and Spotify art (addresses that contain the picture's hash, so a saved copy never goes stale) are kept in `%APPDATA%\Buzzcord\cache\images`, least recently used trimmed past 150 MB; attachments aren't kept. `ImageCache.Fetch/Cacheable/Trim` in `Icons.cs`. Mac candidate: `URLCache` with a disk size, or the same folder scheme.
 
+## Windows 1.7.0: candidates for the Mac
+
+- **Playing now group:** online friends whose activity is a game (`type` 0), sorted by game then name, so a squad sits together. They stay in Friends too. The group is left out while nobody plays, and it's in Options > Arrange groups (key `Playing`, default place after Group chats; an older saved order gets it there too). `Presence.PlayingGame`, `BuddyListForm.PlayingFriends`, `GroupOrder.Default`.
+
 ## Windows since 2026-11-02 (as of 1.5.0)
 
 Nothing. The newest change in `src/` is from 2026-11-02 09:11 (Philippine time), the profile game Board, and the Mac port already has the Board, so the copy it was written from was current. The repo's `src/` (added in the `windows-source` PR) is the same code.

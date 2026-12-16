@@ -47,6 +47,7 @@ namespace Buzzcord
             Check("Message archive", ArchiveTest);
             Check("Unfriend detection", UnfriendTest);
             Check("Group order", GroupOrderTest);
+            Check("Playing now: friends in a game, by game", PlayingGroupTest);
             Check("Auto-Away rules", AutoAwayTest);
             Check("Unread: never-opened DMs and message requests", UnreadRulesTest);
             Check("Notification reply targeting", ReplyTargetTest);
@@ -1153,12 +1154,38 @@ namespace Buzzcord
         static string GroupOrderTest()
         {
             Settings.Set("GroupOrder", "");
-            Assert(string.Join(",", GroupOrder.Current) == "Favorites,Recent,Groups,Friends,Offline,Servers,Requests", "default order");
+            Assert(string.Join(",", GroupOrder.Current) == "Favorites,Recent,Groups,Playing,Friends,Offline,Servers,Requests", "default order");
             Settings.Set("GroupOrder", "Servers,Friends,bogus");
             string order = string.Join(",", GroupOrder.Current);
-            Assert(order == "Favorites,Recent,Groups,Servers,Requests,Friends,Offline", "partial order: " + order);
+            Assert(order == "Favorites,Recent,Groups,Playing,Servers,Requests,Friends,Offline", "partial order: " + order);
+            // An order saved before Playing now existed gets it after Group chats.
+            Settings.Set("GroupOrder", "Friends,Offline,Recent,Groups,Favorites,Servers,Requests");
+            string old = string.Join(",", GroupOrder.Current);
+            Assert(old == "Friends,Offline,Recent,Groups,Playing,Favorites,Servers,Requests", "older saved order: " + old);
             Settings.Set("GroupOrder", "");
             return order;
+        }
+
+        static string PlayingGroupTest()
+        {
+            var s = FakeSession();
+            var ids = new List<string>();
+            foreach (var kv in s.Relationships) if (kv.Value == 1) ids.Add(kv.Key);
+            var playing = BuddyListForm.PlayingFriends(s, ids);
+            foreach (var id in playing)
+            {
+                var p = s.PresenceOf(id);
+                Assert(p.PlayingGame != null && p.Status != "offline", s.NameOf(id) + " isn't in a game");
+            }
+            foreach (var id in ids)
+            {
+                var p = s.PresenceOf(id);
+                bool game = p.Status != "offline" && p.MainActivity != null && p.MainActivity.Long("type") == 0;
+                Assert(game == playing.Contains(id), s.NameOf(id) + ": in a game " + game + ", listed " + playing.Contains(id));
+            }
+            Assert(playing.Count > 0, "the test friends include someone playing");
+            var names = playing.ConvertAll(id => s.NameOf(id) + " (" + s.PresenceOf(id).PlayingGame + ")");
+            return string.Join(", ", names.ToArray());
         }
 
         // Mirrors mac/Tests/AutoAwayTests.swift.

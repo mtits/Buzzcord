@@ -674,6 +674,18 @@ namespace Buzzcord
                 foreach (var id in offline) rows.Add(new Row { Kind = Kind.Friend, Id = id, Key = "f" + id, Height = 36, Indent = 0 });
             });
 
+            // Playing now: friends in a game, grouped by game, so a squad shows up together.
+            // They stay in Friends too; the group is left out while nobody plays.
+            var playing = PlayingFriends(s, online);
+            sections["Playing"] = () =>
+            {
+                if (playing.Count == 0) return;
+                AddGroup(rows, "Playing", "Playing now (" + playing.Count + ")", () =>
+                {
+                    foreach (var id in playing) rows.Add(new Row { Kind = Kind.Friend, Id = id, Key = "pl" + id, Height = 36, Indent = 0 });
+                });
+            };
+
             // Recent conversations.
             var dms = new List<Channel>();
             var groups = new List<Channel>();
@@ -739,6 +751,19 @@ namespace Buzzcord
                 if (sections.TryGetValue(key, out add)) add();
             }
             Fill(rows);
+        }
+
+        // Friends who are in a game, by game name and then by their name.
+        public static List<string> PlayingFriends(Session s, IEnumerable<string> ids)
+        {
+            var list = new List<string>();
+            foreach (var id in ids) if (s.PresenceOf(id).PlayingGame != null) list.Add(id);
+            list.Sort((a, b) =>
+            {
+                int g = string.Compare(s.PresenceOf(a).PlayingGame, s.PresenceOf(b).PlayingGame, StringComparison.CurrentCultureIgnoreCase);
+                return g != 0 ? g : string.Compare(s.NameOf(a), s.NameOf(b), StringComparison.CurrentCultureIgnoreCase);
+            });
+            return list;
         }
 
         // Everything whose name contains the search text, flat: friends, chats, servers, channels.

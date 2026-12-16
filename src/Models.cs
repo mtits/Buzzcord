@@ -84,6 +84,18 @@ namespace Buzzcord
             }
         }
 
+        // The game they're playing right now (a "Playing" activity while not offline), else null.
+        public string PlayingGame
+        {
+            get
+            {
+                if (Status == "offline") return null;
+                foreach (var a in Activities)
+                    if (a.Long("type") == 0 && !string.IsNullOrEmpty(a.Str("name"))) return a.Str("name");
+                return null;
+            }
+        }
+
         public static string Describe(JObj a)
         {
             if (a == null) return null;
