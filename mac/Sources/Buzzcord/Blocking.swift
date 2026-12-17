@@ -76,7 +76,7 @@ struct BlockedView: View {
         let ids = Blocking.list(session)
         VStack(alignment: .leading, spacing: 0) {
             Text(ids.isEmpty ? "You haven't blocked anyone." : "Blocked (\(ids.count))")
-                .font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.accent)
+                .font(.system(size: ts(12), weight: .bold)).foregroundStyle(Theme.accent)
                 .padding(.horizontal, 12).padding(.vertical, 8)
             Divider()
             ScrollView {
@@ -86,7 +86,7 @@ struct BlockedView: View {
             }
             Divider()
             Text("Block someone from their profile or by right-clicking them in the buddy list. Unblocking doesn't make you friends again.")
-                .font(.system(size: 11)).foregroundStyle(Theme.sub).fixedSize(horizontal: false, vertical: true)
+                .font(.system(size: ts(11))).foregroundStyle(Theme.sub).fixedSize(horizontal: false, vertical: true)
                 .padding(12)
         }
         .frame(minWidth: 300, maxWidth: .infinity, minHeight: 260, maxHeight: .infinity)
@@ -98,8 +98,8 @@ struct BlockedView: View {
         return HStack(spacing: 8) {
             RemoteImage(url: u.avatarUrl(64), corner: 3).frame(width: 30, height: 30)
             VStack(alignment: .leading, spacing: 1) {
-                Text(session.name(id)).font(.system(size: 12, weight: .bold)).lineLimit(1)
-                if let name = u.username { Text(name).font(.system(size: 11)).foregroundStyle(Theme.sub).lineLimit(1) }
+                Text(session.name(id)).font(.system(size: ts(12), weight: .bold)).lineLimit(1)
+                if let name = u.username { Text(name).font(.system(size: ts(11))).foregroundStyle(Theme.sub).lineLimit(1) }
             }
             Spacer()
             Button("Unblock") { Blocking.unblock(session, id, location: "Blocked Users") }

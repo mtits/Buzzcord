@@ -23,8 +23,8 @@ struct VoiceBar: View {
             HStack(spacing: 6) {
                 Image(systemName: "speaker.wave.2.fill").foregroundStyle(call.connected ? Theme.activity : Theme.sub)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(call.title).font(.system(size: 12, weight: .bold)).lineLimit(1)
-                    Text(stateLine).font(.system(size: 10)).foregroundStyle(call.error != nil ? Color.red : Theme.sub).lineLimit(1)
+                    Text(call.title).font(.system(size: ts(12), weight: .bold)).lineLimit(1)
+                    Text(stateLine).font(.system(size: ts(10))).foregroundStyle(call.error != nil ? Color.red : Theme.sub).lineLimit(1)
                         .help(call.audioInfo)
                 }
                 Spacer(minLength: 0)
@@ -36,8 +36,8 @@ struct VoiceBar: View {
                 .popover(isPresented: $showCode) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Voice privacy code").font(.headline)
-                        Text(call.privacyCode ?? "Not available yet").font(.system(size: 14, design: .monospaced)).textSelection(.enabled)
-                        Text("Everyone in the call sees the same code when the call is end-to-end encrypted.").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text(call.privacyCode ?? "Not available yet").font(.system(size: ts(14), design: .monospaced)).textSelection(.enabled)
+                        Text("Everyone in the call sees the same code when the call is end-to-end encrypted.").font(.system(size: ts(11))).foregroundStyle(.secondary)
                             .frame(width: 240, alignment: .leading)
                     }
                     .padding(12)
@@ -124,8 +124,8 @@ final class IncomingCallWindowController: NSWindowController, NSWindowDelegate {
             HStack(spacing: 10) {
                 RemoteImage(url: s.user(caller ?? channel.recipientIds.first).avatarUrl(128), corner: 24).frame(width: 48, height: 48)
                 VStack(alignment: .leading) {
-                    Text(s.title(channel)).font(.system(size: 14, weight: .bold)).lineLimit(1)
-                    Text(channel.isGroup ? "Group call" : "is calling you...").font(.system(size: 12)).foregroundStyle(Theme.sub)
+                    Text(s.title(channel)).font(.system(size: ts(14), weight: .bold)).lineLimit(1)
+                    Text(channel.isGroup ? "Group call" : "is calling you...").font(.system(size: ts(12))).foregroundStyle(Theme.sub)
                 }
                 Spacer()
             }
@@ -284,7 +284,7 @@ struct VoiceSettingsView: View {
                 DevicePicker(title: "Microphone", input: true, list: deviceList, uid: $micUid, nameKey: AudioDevices.inputKey + "Name", changed: devicesChanged)
                 DevicePicker(title: "Speakers", input: false, list: deviceList, uid: $speakerUid, nameKey: AudioDevices.outputKey + "Name", changed: devicesChanged)
                 Text("Calls only: the rest of the Mac keeps using System Settings > Sound. A device that's unplugged or switched off falls back to the system default.")
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .font(.system(size: ts(11))).foregroundStyle(.secondary)
             }
             Picker("Input mode", selection: $ptt) {
                 Text("Voice activity").tag(false)
@@ -309,14 +309,14 @@ struct VoiceSettingsView: View {
                     }
                     .frame(height: 8)
                     Text("Talk normally: the bar should go green while you speak and stay orange when you don't.")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                        .font(.system(size: ts(11))).foregroundStyle(.secondary)
                 }
             }
             Slider(value: $gain, in: 25...200, step: 5) { Text("Mic volume") } minimumValueLabel: { Text("") } maximumValueLabel: { Text("\(Int(gain))%") }
             Toggle("Join calls muted", isOn: $joinMuted)
             Text("Echo cancellation is on whenever macOS can run it on your mic and speakers. When it can't, the voice bar says so: then use headphones.")
-                .font(.system(size: 11)).foregroundStyle(.secondary)
-            if !meter.note.isEmpty { Text(meter.note).font(.system(size: 11)).foregroundStyle(.secondary) }
+                .font(.system(size: ts(11))).foregroundStyle(.secondary)
+            if !meter.note.isEmpty { Text(meter.note).font(.system(size: ts(11))).foregroundStyle(.secondary) }
         }
         .formStyle(.grouped)
         .frame(width: 400)

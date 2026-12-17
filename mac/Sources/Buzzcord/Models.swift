@@ -65,6 +65,12 @@ struct Presence {
     // The first non-custom activity: a game, Spotify, a stream...
     var mainActivity: JObj? { activities.first { $0.long("type") != 4 } }
 
+    // The game they're playing right now (a "Playing" activity while not offline), else nil.
+    var playingGame: String? {
+        if status == "offline" { return nil }
+        return activities.first { $0.long("type") == 0 && !($0.str("name") ?? "").isEmpty }?.str("name")
+    }
+
     static func describe(_ a: JObj?) -> String? {
         guard let a else { return nil }
         let name = a.str("name") ?? ""

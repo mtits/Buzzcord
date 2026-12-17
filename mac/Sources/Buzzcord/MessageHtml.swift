@@ -4,7 +4,25 @@ import Foundation
 // first; only http(s) URLs ever reach an href or src.
 @MainActor
 enum MessageHtml {
-    static let page = """
+    // The chat page at Options > Text Size: every font size in its style sheet, and the emoji
+    // size, scaled. (WKWebView.pageZoom left the log blank at some sizes.)
+    static let page = scaled(rawPage, percent: TextSize.percent)
+
+    nonisolated static func scaled(_ html: String, percent: Int) -> String {
+        guard percent != 100, let re = try? NSRegularExpression(pattern: #"(font(?:-size)?:|\.e\{width:|(?<=\.e\{width:\d{1,3}px);height:)(\d+)px"#) else { return html }
+        let ns = html as NSString
+        var out = "", last = 0
+        for m in re.matches(in: html, range: NSRange(location: 0, length: ns.length)) {
+            out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
+            let px = Double(ns.substring(with: m.range(at: 2))) ?? 0
+            let v = (px * Double(percent) / 100 * 2).rounded() / 2
+            out += ns.substring(with: m.range(at: 1)) + (v == v.rounded() ? String(Int(v)) : String(v)) + "px"
+            last = m.range.location + m.range.length
+        }
+        return out + ns.substring(from: last)
+    }
+
+    private static let rawPage = """
     <!DOCTYPE html>
     <html><head><meta charset="utf-8">
     <style>

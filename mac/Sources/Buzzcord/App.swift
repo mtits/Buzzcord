@@ -10,6 +10,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
+        ThemeChoice.apply()
+        Notifier.shared.onPauseChanged = { [weak self] in self?.accounts.forEach { $0.session.changed() } }
+        Notifier.shared.scheduleResume()
         if CommandLine.arguments.contains("--menubar-only") { MenuBarIcon.demoMenuBarOnly = true }
         menuBar.applyDockIcon()
         GlobalShortcut.shared.action = { [weak self] in self?.showAllBuddyLists() }
@@ -67,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        for a in accounts { for c in a.openChats { c.saveDraft() } }
         VoiceManager.shared.leave()
         RichPresence.shared.server.stop()
         for a in accounts { a.session.stop() }
@@ -148,6 +152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         let messenger = NSMenu(title: "Messenger")
         messenger.addItem(withTitle: "Add a Friend...", action: #selector(AccountWindowController.addFriend(_:)), keyEquivalent: "n")
+        messenger.addItem(withTitle: "Jump to a Chat...", action: #selector(jumpToChat(_:)), keyEquivalent: "k")
         let mentions = messenger.addItem(withTitle: "Mentions & Notifications", action: #selector(AccountWindowController.showAlerts(_:)), keyEquivalent: "m")
         mentions.keyEquivalentModifierMask = [.command, .shift]
         messenger.addItem(withTitle: "Buddy Lists", action: #selector(showBuddyLists(_:)), keyEquivalent: "0")
@@ -207,6 +212,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         options.addItem(withTitle: "Show Notification Banners", action: #selector(toggleBanners(_:)), keyEquivalent: "")
         options.addItem(withTitle: "Pop Up New IM Windows", action: #selector(togglePopups(_:)), keyEquivalent: "")
         options.addItem(withTitle: "Friend Sign-in Alerts", action: #selector(toggleSignIns(_:)), keyEquivalent: "")
+        let pause = NSMenu(title: "Pause Alerts")
+        for (title, tag) in [("For 30 Minutes", 30), ("For 1 Hour", 60), ("For 2 Hours", 120), ("Until 8 in the Morning", -1)] {
+            pause.addItem(withTitle: title, action: #selector(pauseAlerts(_:)), keyEquivalent: "").tag = tag
+        }
+        pause.addItem(.separator())
+        pause.addItem(withTitle: "Resume Alerts", action: #selector(resumeAlerts(_:)), keyEquivalent: "")
+        let pauseItem = options.addItem(withTitle: "Pause Alerts", action: nil, keyEquivalent: "")
+        pauseItem.submenu = pause
+        options.addItem(withTitle: "Show Others When I'm Typing", action: #selector(toggleSendTyping(_:)), keyEquivalent: "")
+        options.addItem(.separator())
+        let size = NSMenu(title: "Text Size")
+        for c in TextSize.choices { size.addItem(withTitle: c.label, action: #selector(setTextSize(_:)), keyEquivalent: "").tag = c.percent }
+        let sizeItem = options.addItem(withTitle: "Text Size", action: nil, keyEquivalent: "")
+        sizeItem.submenu = size
+        let theme = NSMenu(title: "Theme")
+        for (i, c) in ThemeChoice.choices.enumerated() { theme.addItem(withTitle: c.label, action: #selector(setTheme(_:)), keyEquivalent: "").tag = i }
+        let themeItem = options.addItem(withTitle: "Theme", action: nil, keyEquivalent: "")
+        themeItem.submenu = theme
+        options.addItem(withTitle: "Arrange Groups...", action: #selector(arrangeGroups(_:)), keyEquivalent: "")
         options.addItem(.separator())
         let away = NSMenu(title: "Auto-Away")
         for m in [0, 5, 10, 15, 30] {
@@ -240,6 +264,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let window = NSMenu(title: "Window")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        window.addItem(.separator())
+        let next = window.addItem(withTitle: "Next Chat", action: #selector(nextChat(_:)), keyEquivalent: "\t")
+        next.keyEquivalentModifierMask = [.control]
+        let prev = window.addItem(withTitle: "Previous Chat", action: #selector(previousChat(_:)), keyEquivalent: "\t")
+        prev.keyEquivalentModifierMask = [.control, .shift]
         window.addItem(.separator())
         window.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         add(main, window)
@@ -305,6 +334,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     @objc func showBuddyLists(_ sender: Any?) { showAllBuddyLists() }
+
+    @objc func jumpToChat(_ sender: Any?) { QuickSwitchController.show(self, near: NSApp.keyWindow ?? accounts.first?.buddy.window) }
+
+    // Control+Tab and Control+Shift+Tab walk through the open chat windows, on every account.
+    var chatWindows: [ChatWindowController] {
+        accounts.flatMap(\.openChats).filter { $0.window?.isVisible == true }
+            .sorted { ($0.window?.windowNumber ?? 0) < ($1.window?.windowNumber ?? 0) }
+    }
+
+    static func neighbour(of current: Int?, count: Int, by: Int) -> Int? {
+        guard count > 0 else { return nil }
+        guard let current else { return by > 0 ? 0 : count - 1 }
+        return ((current + by) % count + count) % count
+    }
+
+    private func cycleChat(_ by: Int) {
+        let chats = chatWindows
+        let at = chats.firstIndex { $0.window === NSApp.keyWindow }
+        guard let i = AppDelegate.neighbour(of: at, count: chats.count, by: by) else { return }
+        AppDelegate.bringForward(chats[i].window)
+    }
+
+    @objc func nextChat(_ sender: Any?) { cycleChat(1) }
+    @objc func previousChat(_ sender: Any?) { cycleChat(-1) }
+
+    @objc func pauseAlerts(_ sender: NSMenuItem) {
+        Notifier.shared.pause(until: sender.tag < 0 ? Notifier.nextMorning() : Date().addingTimeInterval(Double(sender.tag) * 60))
+    }
+
+    @objc func resumeAlerts(_ sender: Any?) { Notifier.shared.pause(until: nil) }
+
+    @objc func toggleSendTyping(_ sender: Any?) { Prefs.set("SendTyping", !Prefs.bool("SendTyping", true)) }
+
+    @objc func setTextSize(_ sender: NSMenuItem) {
+        guard sender.tag != TextSize.saved else { return }
+        Prefs.set("TextSize", sender.tag)
+        guard sender.tag != TextSize.percent else { return }   // back to what's on screen now
+        if confirm("The new text size applies when Buzzcord restarts. Restart it now? Open chats close; a message you were typing is kept as a draft.", ok: "Restart Now") {
+            Relaunch.now()
+        }
+    }
+
+    @objc func setTheme(_ sender: NSMenuItem) {
+        if ThemeChoice.choices.indices.contains(sender.tag) { ThemeChoice.set(ThemeChoice.choices[sender.tag].key) }
+    }
+
+    @objc func arrangeGroups(_ sender: Any?) { GroupOrderWindowController.show() }
 
     @objc func showUnread(_ sender: Any?) { UnreadWindowController.show(self) }
 
@@ -429,6 +505,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case #selector(toggleMenuBarOnly(_:)): item.state = MenuBarIcon.menuBarOnly ? .on : .off
         case #selector(toggleLogin(_:)): item.state = SMAppService.mainApp.status == .enabled ? .on : .off
         case #selector(toggleAutoUpdate(_:)): item.state = UpdateController.automatic ? .on : .off
+        case #selector(toggleSendTyping(_:)): item.state = Prefs.bool("SendTyping", true) ? .on : .off
+        case #selector(setTextSize(_:)): item.state = item.tag == TextSize.saved ? .on : .off
+        case #selector(setTheme(_:)): item.state = ThemeChoice.choices.indices.contains(item.tag) && ThemeChoice.choices[item.tag].key == ThemeChoice.current ? .on : .off
+        case #selector(resumeAlerts(_:)):
+            item.title = Notifier.pausedUntil().map { "Resume Alerts (\(Notifier.pauseLabel($0).replacingOccurrences(of: "Alerts paused", with: "paused")))" } ?? "Resume Alerts"
+            return Notifier.paused
+        case #selector(jumpToChat(_:)): return !accounts.isEmpty
+        case #selector(nextChat(_:)), #selector(previousChat(_:)): return !chatWindows.isEmpty
         default: break
         }
         return true
@@ -475,8 +559,10 @@ final class AccountController {
             self.alert(.friendAccepted, nil, id, "Friend request accepted", "\(self.session.name(id)) accepted your friend request.", sound: "Glass")
         }
         session.onFriendSignedIn = { [weak self] id in
-            guard let self, Prefs.bool("SignInAlerts", true), self.session.status != "dnd" else { return }
-            self.alert(.signIn, nil, id, self.session.name(id), "signed in.", sound: "Purr")
+            guard let self else { return }
+            let watched = SignInWatch.isOn(self.session, id)
+            guard SignInWatch.shouldAlert(watched: watched, optionOn: Prefs.bool("SignInAlerts", true), status: self.session.status) else { return }
+            self.alert(.signIn, nil, id, self.session.name(id), watched ? "signed in. You asked to be told." : "signed in.", sound: watched ? "Glass" : "Purr")
         }
         session.onUnfriended = { [weak self] id in
             guard let self else { return }
@@ -557,6 +643,8 @@ final class AccountController {
 
     func chatClosed(_ cid: String) { chats.removeValue(forKey: cid) }
 
+    var openChats: [ChatWindowController] { Array(chats.values) }
+
     func showProfile(_ userId: String, guildId: String?) {
         ProfileWindowController.open(account: self, userId: userId, guildId: guildId)
     }
@@ -593,11 +681,11 @@ final class AccountController {
         if let chat {
             // The conversation is already open: bounce, ding if it's not in front.
             if chat.window?.isKeyWindow == true && NSApp.isActive { return }
-            NSApp.requestUserAttention(.informationalRequest)
+            if !Notifier.paused { NSApp.requestUserAttention(.informationalRequest) }
             alert(kind, cid, author?.str("id"), title, text, sound: "Pop", message: m.str("id"))
             return
         }
-        if c.isPrivate && Prefs.bool("PopupIMs", true) && session.status != "dnd" {
+        if c.isPrivate && Prefs.bool("PopupIMs", true) && session.status != "dnd" && !Notifier.paused {
             openChat(c, activate: false)   // the classic pop-up IM window, without stealing focus
         }
         alert(kind, cid, author?.str("id"), title, text, sound: "Pop", message: m.str("id"))

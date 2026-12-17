@@ -91,7 +91,9 @@ final class MenuBarIcon: NSObject {
         if !app.accounts.isEmpty { menu.addItem(.separator()) }
         let total = app.accounts.reduce(0) { $0 + $1.session.badgeCount }
         add(menu, total > 0 ? "Unread Messages (\(total))..." : "Unread Messages...", #selector(showUnread(_:))).isHidden = app.accounts.isEmpty
+        add(menu, "Jump to a Chat...", #selector(jump(_:))).isHidden = app.accounts.isEmpty
         add(menu, "Show All Buddy Lists", #selector(showAll(_:)))
+        if let until = Notifier.pausedUntil() { add(menu, "Resume Alerts (" + Notifier.pauseLabel(until).replacingOccurrences(of: "Alerts paused", with: "paused") + ")", #selector(resumeAlerts(_:))) }
         add(menu, "Mentions & Notifications", #selector(showAlerts(_:))).isHidden = app.accounts.isEmpty
         add(menu, "Add Account...", #selector(addAccount(_:)))
         add(menu, "Donate \u{2665}...", #selector(donate(_:)))
@@ -133,6 +135,10 @@ final class MenuBarIcon: NSObject {
     }
 
     @objc private func showAll(_ sender: Any?) { app?.showAllBuddyLists() }
+
+    @objc private func jump(_ sender: Any?) { if let app { QuickSwitchController.show(app, near: nil) } }
+
+    @objc private func resumeAlerts(_ sender: Any?) { Notifier.shared.pause(until: nil) }
 
     @objc private func showUnread(_ sender: Any?) { if let app { UnreadWindowController.show(app) } }
 

@@ -65,6 +65,8 @@ final class ChatWindowController: AccountWindowController, NSWindowDelegate, WKN
         input.onFiles = { [weak self] urls in self?.addFiles(urls) }
         input.onChange = { [weak self] in self?.sendTyping() }
         input.isEditable = account.session.canSend(channel)
+        // What you were typing here when the window (or Buzzcord) last closed.
+        if let draft = Drafts.get(account.session, channel.id), input.isEditable { input.string = draft }
 
         w.contentView = NSHostingView(rootView: ChatView(chat: self, session: account.session))
         if let o = ChatWindowController.lastOrigin, NSScreen.screens.contains(where: { $0.visibleFrame.contains(o) }) {
@@ -91,7 +93,15 @@ final class ChatWindowController: AccountWindowController, NSWindowDelegate, WKN
         catchUp()
     }
 
+    // Keeps an unsent message for the next time this chat opens. Not while editing an old
+    // message: that text isn't a new one.
+    func saveDraft() {
+        guard let s = account?.session else { return }
+        Drafts.set(s, channel.id, editing == nil ? input.string : "")
+    }
+
     func windowWillClose(_ notification: Notification) {
+        saveDraft()
         typingTimer?.invalidate()
         web.navigationDelegate = nil
         web.stopLoading()
@@ -392,7 +402,8 @@ final class ChatWindowController: AccountWindowController, NSWindowDelegate, WKN
     }
 
     private func sendTyping() {
-        guard !input.string.isEmpty, editing == nil, Date().timeIntervalSince(lastTypingSent) > 8 else { return }
+        // Options > Show Others When I'm Typing, off: Discord is never told.
+        guard Prefs.bool("SendTyping", true), !input.string.isEmpty, editing == nil, Date().timeIntervalSince(lastTypingSent) > 8 else { return }
         lastTypingSent = Date()
         session.api.fire("POST", "/channels/\(channel.id)/typing", nil)
     }
@@ -445,6 +456,7 @@ final class ChatWindowController: AccountWindowController, NSWindowDelegate, WKN
                     statusText = "Sent " + ChatWindowController.stamp(Date())
                 }
                 input.string = ""
+                if edit == nil { Drafts.set(session, channel.id, "") }
                 editing = nil
                 sending = false
                 clearMode()
@@ -706,7 +718,7 @@ struct InputHost: NSViewRepresentable {
         scroll.drawsBackground = false
         input.isRichText = false
         input.allowsUndo = true
-        input.font = .systemFont(ofSize: 13)
+        input.font = .systemFont(ofSize: ts(13))
         input.isAutomaticQuoteSubstitutionEnabled = false
         input.isAutomaticDashSubstitutionEnabled = false
         input.isContinuousSpellCheckingEnabled = true
@@ -742,7 +754,7 @@ struct ChatView: View {
                     AttachmentTray(chat: chat)
                     if let banner = chat.banner {
                         Button { chat.clearMode() } label: {
-                            Text(banner).font(.system(size: 11)).foregroundStyle(Theme.accent).lineLimit(1)
+                            Text(banner).font(.system(size: ts(11))).foregroundStyle(Theme.accent).lineLimit(1)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }.buttonStyle(.plain)
                     }
@@ -759,7 +771,7 @@ struct ChatView: View {
             }
             .padding(8)
             HStack {
-                Text(chat.statusText).font(.system(size: 11)).foregroundStyle(Theme.sub).lineLimit(1)
+                Text(chat.statusText).font(.system(size: ts(11))).foregroundStyle(Theme.sub).lineLimit(1)
                 Spacer()
             }
             .padding(.horizontal, 10).padding(.bottom, 5)
@@ -778,8 +790,8 @@ struct ChatView: View {
                 RemoteImage(url: icon, corner: 10).frame(width: 20, height: 20)
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(session.title(c)).font(.system(size: 15, weight: .bold)).lineLimit(1)
-                Text(subtitle).font(.system(size: 11)).foregroundStyle(Theme.sub).lineLimit(1)
+                Text(session.title(c)).font(.system(size: ts(15), weight: .bold)).lineLimit(1)
+                Text(subtitle).font(.system(size: ts(11))).foregroundStyle(Theme.sub).lineLimit(1)
             }
             Spacer()
         }
@@ -828,7 +840,7 @@ struct ChatView: View {
             Spacer()
         }
         .buttonStyle(.borderless)
-        .font(.system(size: 12))
+        .font(.system(size: ts(12)))
     }
 
     private enum Style { case bold, italic, underline, strike, plain }
@@ -836,7 +848,7 @@ struct ChatView: View {
     private func fmt(_ label: String, _ wrap: String, _ style: Style, _ tip: String) -> some View {
         Button { chat.wrap(wrap) } label: {
             Text(label)
-                .font(.system(size: 13, weight: .bold, design: .serif))
+                .font(.system(size: ts(13), weight: .bold, design: .serif))
                 .italic(style == .italic).underline(style == .underline).strikethrough(style == .strike)
                 .frame(width: 20)
         }.help(tip)
@@ -877,7 +889,7 @@ struct ActivityCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(Presence.describe(activity) ?? "").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.accent).lineLimit(2)
+            Text(Presence.describe(activity) ?? "").font(.system(size: ts(11), weight: .bold)).foregroundStyle(Theme.accent).lineLimit(2)
             HStack(alignment: .top, spacing: 6) {
                 if let art = artUrl {
                     RemoteImage(url: art, corner: 3).frame(width: 48, height: 48)
@@ -891,7 +903,7 @@ struct ActivityCard: View {
                         }
                     }
                 }
-                .font(.system(size: 11))
+                .font(.system(size: ts(11)))
             }
         }
         .padding(8)
@@ -926,5 +938,22 @@ struct CallButton: View {
                 .foregroundStyle(inCall ? Color.red : Theme.activity).bold()
         }
         .help(inCall ? "Leave the call" : "Voice call (rings them if nobody's in the call yet)")
+    }
+}
+
+// Unsent messages, one per chat and account, kept across restarts.
+@MainActor
+enum Drafts {
+    static func key(_ s: Session, _ channelId: String) -> String { "Draft." + s.tokenKey + "." + channelId }
+
+    static func get(_ s: Session, _ channelId: String) -> String? {
+        guard let d = Prefs.string(key(s, channelId)), !d.isEmpty else { return nil }
+        return d
+    }
+
+    static func set(_ s: Session, _ channelId: String, _ text: String) {
+        let keep = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+        if keep == nil && Prefs.d.object(forKey: key(s, channelId)) == nil { return }
+        Prefs.set(key(s, channelId), keep)
     }
 }

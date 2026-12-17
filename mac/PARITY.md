@@ -7,7 +7,7 @@ missing here. Fill in the "Windows since 2026-11-02" list and the Mac side gets 
 ## Ported from Windows (should match)
 
 - Sign-in: QR code and token, several accounts, tokens in the keychain (Windows: DPAPI).
-- Buddy list: Favorites, Recent, Groups, Friends, Offline, Servers, Requests; search, Add a Friend, status and status message. No group reordering yet (Windows: Options > Arrange groups).
+- Buddy list: Favorites, Recent, Groups, Friends, Offline, Servers, Requests; search, Add a Friend, status and status message. Group order in Options > Arrange Groups in both.
 - IM windows: history, pictures, GIFs, embeds, replies, reactions, edit, delete, typing, formatting, emoji, Send File, drag and drop, paste screenshots, BUZZ.
 - Notifications: DMs, mentions, followed channels, friend requests, sign-ins, someone unfriending or blocking you (not when you removed them); mutes respected; Busy silences; pop-up IM windows; Dock badge (Windows: tray and taskbar badge).
 - Auto-save of files and the chat log, member sidebar, message search, Mentions & Notifications history.
@@ -79,24 +79,30 @@ missing here. Fill in the "Windows since 2026-11-02" list and the Mac side gets 
 
 ## Not on the Mac
 
-- Arrange groups (custom buddy list group order).
-- Quiet while gaming.
+- Quiet while gaming (the Mac's Options > Pause Alerts is the manual version).
 - **"Friends can't see your game" warning:** Windows reads Discord's Activity Privacy setting (`show_current_game` in READY `user_settings` and USER_SETTINGS_UPDATE). When it's off, Discord strips your game from what friends see even though Buzzcord sends it, so the header's "Playing X" line turns red with "(friends can't see it)", and clicking it PATCHes `/users/@me/settings` `show_current_game: true`. It also reads SESSIONS_REPLACE to log what Discord actually broadcasts (`presence <id>: sent [...] / Discord shows [...]` in buzzcord.log). `Session.DiscordSharesGames`, `Session.Broadcast`, BuddyListForm header.
-- **Theme choice:** Options > Theme (Match Windows, Light, Dark). The Mac follows the system appearance only.
 - Neither version has video calls or screen share. (This list used to say only the Mac lacked them; Windows doesn't have them either.)
 
-## Windows 1.6.0 (2026-12-15): candidates for the Mac
+## Windows 1.6.0 and 1.7.0, ported in Mac 1.8.0 (2026-12-17)
 
-- **Display scaling (Windows only, nothing to port):** Windows was PerMonitorV2 but laid out in fixed pixels, so at 150% on a 4K screen text spilled out of rows and boxes. Now system-DPI aware (`app.manifest`, `Native.TrySystemDpi`) with every pixel size through `Dpi.S()` and `Dpi.Fit(form)`; the IE chat pages follow via `FEATURE_96DPI_PIXEL` (`Native.SetBrowserDpi`). macOS scales Retina by itself.
-- **Options > Text size:** Small (90%), Normal, Large (115%), Larger (130%), on top of the Windows scale; applies after a restart (offers one). Fonts through `Dpi.F`, layout through `Dpi.S`, the chat pages' CSS px through `Dpi.Css`. Setting `TextSize` (percent). Mac candidate: the same menu, scaling the AppKit fonts and the WebView's CSS.
-- **"typing..." in the buddy list:** under a friend's name (in place of their status line) while they type to you in a DM, for 10 s or until their message arrives. `BuddyListForm` (`typingUntil`, `PruneTyping`).
-- **Ctrl+K, Jump to a chat:** a small search box over the buddy list or any chat; friends, DMs, groups and server channels across every signed-in account; ranked name-start > word-start > anywhere, ties by most recent; empty shows recent chats; Enter opens, Esc closes. Messenger > Jump to a chat. `QuickSwitch.cs`. Mac candidate: Command+K.
-- **Ctrl+Tab / Ctrl+Shift+Tab** between open chat windows (`ChatForm.NextChat`). Mac: Command+` already cycles an app's windows.
-- **Picture disk cache:** avatars, server icons, emoji, stickers, game art and Spotify art (addresses that contain the picture's hash, so a saved copy never goes stale) are kept in `%APPDATA%\Buzzcord\cache\images`, least recently used trimmed past 150 MB; attachments aren't kept. `ImageCache.Fetch/Cacheable/Trim` in `Icons.cs`. Mac candidate: `URLCache` with a disk size, or the same folder scheme.
+- **Display scaling (Windows only, nothing to port):** Windows was PerMonitorV2 but laid out in fixed pixels; now system-DPI aware with every pixel size through `Dpi.S()`. macOS scales Retina by itself.
+- **Options > Text Size:** Small (90%), Normal, Large (115%), Larger (130%), applied after a restart (offers one), setting `TextSize` (percent) in both apps. Windows: `Dpi.F` / `Dpi.S` / `Dpi.Css`. Mac: `TextSize.swift` (`ts()` around the font sizes of the buddy list, chat windows, member list, Unread, alerts, attachment tray and voice bar; `MessageHtml.scaled` scales the chat page's CSS font sizes and emoji size). Not scaled on the Mac: the sign-in, notice, donate, voice settings and profile windows, which have fixed sizes. `WKWebView.pageZoom` isn't used.
+- **"typing..." in the buddy list:** under a friend's name, in place of their status line, while they type to you in a DM, for 10 s or until their message arrives. Windows: `BuddyListForm` (`typingUntil`, `PruneTyping`). Mac: `Session.isTyping` / `noteTyping` (DMs only, never a blocked user), `RowView.person`.
+- **Jump to a chat:** Ctrl+K on Windows (`QuickSwitch.cs`), Command+K on the Mac (`QuickSwitch.swift`, same ranking: name-start 3, word-start 2, anywhere 1, a muted channel one less; ties by most recent, then name; 50 at most; empty lists recent chats). The Mac also ignores accents, shows the friend's picture, and is in the menu bar icon's menu.
+- **Ctrl+Tab / Ctrl+Shift+Tab** between open chat windows. Windows: `ChatForm.NextChat`. Mac: Window > Next Chat / Previous Chat with the same keys (`AppDelegate.cycleChat`), on top of Command+` .
+- **Picture disk cache:** same addresses kept (`Cacheable`), 150 MB trimmed to 120 MB by least recently used. Windows: `%APPDATA%\Buzzcord\cache\images`, SHA-1 names (`ImageCache` in `Icons.cs`). Mac: `~/Library/Caches/Buzzcord/images`, SHA-256 names (`DiskImageCache` in `Support.swift`).
+- **Playing now group (1.7.0):** online friends whose activity is a game (`type` 0), by game then name; they stay in Friends; left out while nobody plays; key `Playing`, by default after Group chats, also for an order saved before it existed. Windows: `Presence.PlayingGame`, `BuddyListForm.PlayingFriends`, `GroupOrder.Default`. Mac: `Presence.playingGame`, `BuddyRows.playingFriends`, `GroupOrder.defaultOrder` / `normalize`.
+- **Arrange groups** and **Theme** (older Windows features the Mac lacked): Mac Options > Arrange Groups (`GroupOrder.swift`; the same keys and the same comma-separated `GroupOrder` setting as Windows) and Options > Theme (Match macOS, Light, Dark; `ThemeChoice`).
 
-## Windows 1.7.0: candidates for the Mac
+## Mac 1.8.0: candidates for Windows
 
-- **Playing now group:** online friends whose activity is a game (`type` 0), sorted by game then name, so a squad sits together. They stay in Friends too. The group is left out while nobody plays, and it's in Options > Arrange groups (key `Playing`, default place after Group chats; an older saved order gets it there too). `Presence.PlayingGame`, `BuddyListForm.PlayingFriends`, `GroupOrder.Default`.
+- **Last seen:** when a friend goes from any status to offline (PRESENCE_UPDATE, or missing from the presences after a reconnect that couldn't resume), the time is saved per account (`LastSeen.<account>`), and an offline friend with no status line shows "last seen just now / 5 min ago / 2 h ago / yesterday / 3 days ago / Nov 27 / Nov 12, 2025". `Session.noteLastSeen`, `LastSeen.describe`.
+- **Tell Me When They Sign In:** per friend, in the buddy list's right-click menu; a small bell beside the name; alerts ("signed in. You asked to be told.", sound Glass) even with Friend Sign-in Alerts off, never while Busy. `SignInWatch` (setting `SignInWatch.<account>`).
+- **Pause Alerts:** Options > Pause Alerts (30 minutes, 1 hour, 2 hours, until 8 in the morning, Resume). While paused: no sounds, banners, Dock bounce or pop-up IM windows; alerts still go into the history and unread counts are unchanged; calls still ring. The buddy list's status line says "Alerts paused until 3:40 PM" with Resume. `Notifier.pause` / `pausedUntil` (setting `AlertsPausedUntil`).
+- **Show Others When I'm Typing:** Options switch (default on, setting `SendTyping`); off, `POST /channels/{id}/typing` is never sent.
+- **Drafts:** an unsent message is saved when its chat window or the app closes (not while editing an old message) and restored when the chat opens; sending clears it. `Drafts` (setting `Draft.<account>.<channel>`).
+- **Stale presences after a reconnect:** a new READY now clears the stored presences before applying its own, so a friend who went offline while the connection was down no longer stays online in the list. `Session.onReadyEvent`. Worth checking in `src/Session.cs`.
+- **Build script:** `mac/build.sh` takes the binary from `swift build --show-bin-path` and stops if the build fails. With Swift 6.4 the universal build moved from `.build/apple/Products/Release` to `.build/out/Products/Release`, and the old fixed path silently packaged a stale binary.
 
 ## Windows since 2026-11-02 (as of 1.5.0)
 
@@ -108,4 +114,4 @@ Later, Windows ported the Mac-only features (see "Ported from the Mac"), so thos
 
 ## Building and checking the Mac side
 
-`cd mac && ./build.sh --install` builds a universal app. `swift test` runs the tests (MLS vectors, a full call against a fake voice server, game lists, rich presence socket, Auto-Away, devices, shortcut, unread, unfriend detection, upload limits and paste). Hidden checks are listed at the end of `mac/README.md`.
+`cd mac && ./build.sh --install` builds a universal app. `swift test` runs the tests (MLS vectors, a full call against a fake voice server, game lists, rich presence socket, Auto-Away, devices, shortcut, unread, unfriend detection, upload limits and paste, and `Version18Tests` for everything added in 1.8.0). Hidden checks are listed at the end of `mac/README.md`.

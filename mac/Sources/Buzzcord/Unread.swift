@@ -198,7 +198,7 @@ struct UnreadView: View {
                         let rows = model.rows(a)
                         if many && !rows.isEmpty {
                             Text((a.session.me?.displayName ?? "Account") + " (\(a.session.badgeCount))")
-                                .font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.groupText)
+                                .font(.system(size: ts(11), weight: .bold)).foregroundStyle(Theme.groupText)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 10).padding(.vertical, 4)
                                 .background(Theme.group)
@@ -212,7 +212,7 @@ struct UnreadView: View {
             }
             Divider()
             HStack {
-                Text(model.total == 1 ? "1 unread" : "\(model.total) unread").font(.system(size: 11)).foregroundStyle(Theme.sub)
+                Text(model.total == 1 ? "1 unread" : "\(model.total) unread").font(.system(size: ts(11))).foregroundStyle(Theme.sub)
                 Spacer()
                 Button("Mark All as Read") {
                     if confirm("Mark everything here as read, on every account? Discord's other apps will agree.", ok: "Mark All as Read") { model.markAllRead() }
@@ -229,20 +229,20 @@ struct UnreadView: View {
         let d = model.details[r.id]
         return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline) {
-                Text(model.title(r)).font(.system(size: 13, weight: .bold)).lineLimit(1)
-                Text("\(r.count)").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                Text(model.title(r)).font(.system(size: ts(13), weight: .bold)).lineLimit(1)
+                Text("\(r.count)").font(.system(size: ts(10), weight: .bold)).foregroundStyle(.white)
                     .padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(Color.red))
                 Spacer()
-                Text(model.when(r)).font(.system(size: 11)).foregroundStyle(Theme.sub)
+                Text(model.when(r)).font(.system(size: ts(11))).foregroundStyle(Theme.sub)
             }
-            Text(model.kind(r)).font(.system(size: 11)).foregroundStyle(Theme.sub)
+            Text(model.kind(r)).font(.system(size: ts(11))).foregroundStyle(Theme.sub)
             if let d {
                 ForEach(d.previews) { p in
-                    (Text(p.from + ": ").bold() + Text(p.text)).font(.system(size: 12)).lineLimit(2)
+                    (Text(p.from + ": ").bold() + Text(p.text)).font(.system(size: ts(12))).lineLimit(2)
                 }
-                if let problem = d.problem { Text(problem).font(.system(size: 11)).foregroundStyle(Theme.sub) }
+                if let problem = d.problem { Text(problem).font(.system(size: ts(11))).foregroundStyle(Theme.sub) }
             } else {
-                Text("Loading...").font(.system(size: 11)).foregroundStyle(Theme.sub)
+                Text("Loading...").font(.system(size: ts(11))).foregroundStyle(Theme.sub)
             }
             HStack(spacing: 8) {
                 if model.canOpen(r) { Button("Open") { model.open(r) } }

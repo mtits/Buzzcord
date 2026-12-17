@@ -55,6 +55,41 @@ final class Session: ObservableObject {
     var onIncomingCall: ((String) -> Void)?            // channel id
     var onCallChanged: ((String) -> Void)?             // channel id: ringing changed or the call ended
 
+    // "typing..." in the buddy list: who's typing to you in a DM, and until when.
+    private var typingUntil: [String: Date] = [:]
+    static let typingShown: TimeInterval = 10
+
+    func isTyping(_ userId: String?, now: Date = Date()) -> Bool {
+        guard let userId, let until = typingUntil[userId] else { return false }
+        return until > now
+    }
+
+    private func noteTyping(_ userId: String) {
+        typingUntil[userId] = Date().addingTimeInterval(Session.typingShown)
+        changed()
+        DispatchQueue.main.asyncAfter(deadline: .now() + Session.typingShown + 0.2) { [weak self] in
+            guard let self, let until = self.typingUntil[userId], until <= Date() else { return }
+            self.typingUntil.removeValue(forKey: userId)
+            self.changed()
+        }
+    }
+
+    // When each friend was last seen going offline (while Buzzcord was running), for the
+    // "last seen" line under offline friends. Seconds since 1970, saved per account.
+    private(set) lazy var lastSeen: [String: Double] = (Prefs.d.dictionary(forKey: "LastSeen." + tokenKey) as? [String: Double]) ?? [:]
+
+    func noteLastSeen(_ userId: String, at: Date = Date()) {
+        lastSeen[userId] = at.timeIntervalSince1970
+        Prefs.set("LastSeen." + tokenKey, lastSeen)
+    }
+
+    func lastSeenDate(_ userId: String?) -> Date? {
+        guard let userId, let t = lastSeen[userId] else { return nil }
+        return Date(timeIntervalSince1970: t)
+    }
+
+    private var reconnectCheck: [String] = []
+
     static let signInGrace: TimeInterval = 60
     private var readyAt = Date.distantFuture
     private var removedByMe: Set<String> = []
@@ -398,6 +433,9 @@ final class Session: ObservableObject {
         case "GUILD_MEMBER_LIST_UPDATE": onMemberListUpdate(d)
         case "READY_SUPPLEMENTAL":
             applyPresences(d)
+            // Friends who were online before a reconnect and aren't any more left meanwhile.
+            for id in reconnectCheck where relationships[id] == 1 && (presences[id]?.status ?? "offline") == "offline" { noteLastSeen(id) }
+            reconnectCheck = []
             applyMembers(d.arr("merged_members"), d.objs("guilds"))
             changed()
         case "MESSAGE_CREATE": onMessage(d)
@@ -419,6 +457,7 @@ final class Session: ObservableObject {
             let before = presences[id]?.status ?? "offline"
             let p = Presence.from(d)
             presences[id] = p
+            if before != "offline" && p.status == "offline" && relationships[id] == 1 { noteLastSeen(id) }
             onPresence?(id)
             if relationships[id] == 1 || privateChannels.values.contains(where: { $0.isDm && $0.recipientIds.first == id }) { changed() }
             // A friend coming online. Presences flood in right after connecting, so the first minute doesn't count.
@@ -434,6 +473,7 @@ final class Session: ObservableObject {
         case "TYPING_START":
             if let cid = d.str("channel_id"), let uid = d.str("user_id"), uid != me?.id {
                 if let m = d.obj("member")?.obj("user") { rememberUser(m) }
+                if privateChannels[cid]?.isDm == true && !isBlocked(uid) { noteTyping(uid) }
                 onTyping?(cid, uid)
             }
         case "CHANNEL_CREATE", "CHANNEL_UPDATE":
@@ -803,7 +843,12 @@ final class Session: ObservableObject {
             if let cs = settings.obj("custom_status") { customStatusText = cs.str("text") }
         }
 
+        // A fresh READY (first sign-in or a reconnect that couldn't resume): friends who went
+        // offline while we were away must not keep their old status.
+        let friendsOnline = presences.filter { relationships[$0.key] == 1 && $0.value.status != "offline" }.map(\.key)
+        presences.removeAll()
         applyPresences(d)
+        reconnectCheck = friendsOnline
         muteSettings.removeAll()
         let ugs = d["user_guild_settings"]
         let ugsList = (ugs as? JObj)?.arr("entries") ?? (ugs as? [Any])
@@ -838,6 +883,7 @@ final class Session: ObservableObject {
     private func onMessage(_ m: JObj) {
         let author = m.obj("author")
         if let author { rememberUser(author) }
+        if let aid = author?.str("id") { typingUntil.removeValue(forKey: aid) }
         guard let cid = m.str("channel_id") else { return }
         if let c = findChannel(cid) {
             c.lastMessageId = m.str("id")
