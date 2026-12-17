@@ -35,7 +35,7 @@ struct AttachmentTray: View {
                         Button { chat.attachNote = nil } label: { Image(systemName: "xmark") }
                             .buttonStyle(.borderless).help("Dismiss")
                     }
-                    .font(.system(size: 11))
+                    .font(.system(size: ts(11)))
                     .foregroundStyle(Theme.overLimit)
                 }
             }
@@ -46,8 +46,8 @@ struct AttachmentTray: View {
         HStack(spacing: 6) {
             FileThumbnail(url: f.url).frame(width: 34, height: 34)
             VStack(alignment: .leading, spacing: 1) {
-                Text(f.name).font(.system(size: 11)).lineLimit(1).truncationMode(.middle)
-                Text(Uploads.size(f.size)).font(.system(size: 10))
+                Text(f.name).font(.system(size: ts(11))).lineLimit(1).truncationMode(.middle)
+                Text(Uploads.size(f.size)).font(.system(size: ts(10)))
                     .foregroundStyle(f.size > chat.uploadContext.limit ? Theme.overLimit : Theme.sub)
             }
             .frame(maxWidth: 130, alignment: .leading)
@@ -70,7 +70,7 @@ struct AttachmentTray: View {
         if let p = chat.uploadProgress {
             HStack(spacing: 6) {
                 ProgressView(value: p).progressViewStyle(.linear).frame(maxWidth: 160)
-                Text("Uploading... \(Int(p * 100))%").font(.system(size: 11)).foregroundStyle(Theme.sub)
+                Text("Uploading... \(Int(p * 100))%").font(.system(size: ts(11))).foregroundStyle(Theme.sub)
             }
         } else {
             HStack(spacing: 0) {
@@ -79,9 +79,9 @@ struct AttachmentTray: View {
                     + Text("Return sends, Esc removes all.")
                 Spacer(minLength: 0)
             }
-            .font(.system(size: 11)).foregroundStyle(Theme.sub).lineLimit(1)
+            .font(.system(size: ts(11))).foregroundStyle(Theme.sub).lineLimit(1)
             if let warn {
-                Text(warn.text).font(.system(size: 11)).foregroundStyle(warn.over ? Theme.overLimit : Color.orange)
+                Text(warn.text).font(.system(size: ts(11))).foregroundStyle(warn.over ? Theme.overLimit : Color.orange)
             }
         }
     }

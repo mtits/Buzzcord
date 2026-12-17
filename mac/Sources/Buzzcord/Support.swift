@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Security
 import SwiftUI
 import UserNotifications
@@ -31,12 +32,75 @@ enum Accounts {
     }
 }
 
-// Avatars, server icons and emoji, kept in memory only (a few MB at most).
+// Pictures whose address contains their own hash (avatars, server icons, emoji, stickers, game
+// art, Spotify art) are also kept on disk, so the buddy list fills in at start without the
+// network. A saved copy can never go stale: a new picture has a new address. Attachments
+// aren't kept. Least recently used files go once the folder passes 150 MB. Same rules as the
+// Windows version's ImageCache.
+enum DiskImageCache {
+    static let maxBytes: Int64 = 150 << 20, trimTo: Int64 = 120 << 20
+
+    static let folder: URL = {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("Buzzcord/images", isDirectory: true)
+    }()
+
+    static func cacheable(_ url: String) -> Bool {
+        guard let u = URL(string: url), u.scheme == "https", let host = u.host?.lowercased() else { return false }
+        if host == "i.scdn.co" { return true }   // Spotify album art
+        guard host == "cdn.discordapp.com" || host == "media.discordapp.net" else { return false }
+        let path = u.path
+        return ["/avatars/", "/icons/", "/emojis/", "/app-icons/", "/app-assets/", "/embed/avatars/", "/guilds/", "/banners/",
+                "/avatar-decoration-presets/", "/stickers/"].contains { path.hasPrefix($0) }
+    }
+
+    static func path(_ url: String, in dir: URL = folder) -> URL {
+        let digest = SHA256.hash(data: Data(url.utf8)).prefix(20).map { String(format: "%02x", $0) }.joined()
+        return dir.appendingPathComponent(digest)
+    }
+
+    static func read(_ url: String, in dir: URL = folder) -> Data? {
+        let p = path(url, in: dir)
+        guard let data = try? Data(contentsOf: p), !data.isEmpty else { return nil }
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: p.path)   // recently used
+        return data
+    }
+
+    static func write(_ url: String, _ data: Data, in dir: URL = folder) {
+        guard !data.isEmpty else { return }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? data.write(to: path(url, in: dir), options: .atomic)
+    }
+
+    // Deletes the least recently used files until the folder is under `trimTo`, when it's over `max`.
+    @discardableResult
+    static func trim(in dir: URL = folder, max: Int64 = maxBytes, to: Int64 = trimTo) -> Int {
+        let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]
+        guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys) else { return 0 }
+        var entries: [(url: URL, size: Int64, used: Date)] = []
+        var total: Int64 = 0
+        for f in files {
+            guard let v = try? f.resourceValues(forKeys: Set(keys)), v.isRegularFile == true else { continue }
+            let size = Int64(v.fileSize ?? 0)
+            total += size
+            entries.append((f, size, v.contentModificationDate ?? .distantPast))
+        }
+        guard total > max else { return 0 }
+        var removed = 0
+        for e in entries.sorted(by: { $0.used < $1.used }) where total > to {
+            if (try? FileManager.default.removeItem(at: e.url)) != nil { total -= e.size; removed += 1 }
+        }
+        return removed
+    }
+}
+
+// Avatars, server icons and emoji: in memory (a few MB at most), with DiskImageCache behind it.
 @MainActor
 final class ImageCache {
     static let shared = ImageCache()
     private let cache: NSCache<NSString, NSImage> = { let c = NSCache<NSString, NSImage>(); c.totalCostLimit = 40 << 20; return c }()
     private var inflight: [String: [(NSImage?) -> Void]] = [:]
+    private var trimmed = false
 
     func cached(_ url: String) -> NSImage? { cache.object(forKey: url as NSString) }
 
@@ -46,9 +110,20 @@ final class ImageCache {
         if let img = cached(url) { done(img); return }
         if inflight[url] != nil { inflight[url]!.append(done); return }
         inflight[url] = [done]
+        if !trimmed {
+            trimmed = true
+            Task.detached(priority: .background) { DiskImageCache.trim() }
+        }
         Task {
             var img: NSImage?
-            if let u = URL(string: url), let (data, _) = try? await Api.plain.data(from: u) { img = NSImage(data: data) }
+            let keep = DiskImageCache.cacheable(url)
+            if keep, let data = await Task.detached(operation: { DiskImageCache.read(url) }).value { img = NSImage(data: data) }
+            if img == nil, let u = URL(string: url), let (data, resp) = try? await Api.plain.data(from: u) {
+                img = NSImage(data: data)
+                if keep, img != nil, (resp as? HTTPURLResponse)?.statusCode == 200 {
+                    Task.detached(priority: .utility) { DiskImageCache.write(url, data) }
+                }
+            }
             if let img { cache.setObject(img, forKey: url as NSString, cost: Int(img.size.width * img.size.height * 4)) }
             let waiting = inflight.removeValue(forKey: url) ?? []
             for w in waiting { w(img) }
@@ -162,6 +237,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     // message: the message being alerted about; banners for messages can be answered in place.
     func alert(account: String, channel: String?, title: String, body: String, sound: String? = "Pop", message: String? = nil) {
+        if Notifier.paused { return }   // still in Mentions & Notifications; just no sound or banner
         if let sound, Prefs.bool("Sounds", true) { NSSound(named: NSSound.Name(sound))?.play() }
         guard Prefs.bool("Banners", true) else { return }
         let content = UNMutableNotificationContent()
@@ -174,7 +250,50 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().add(req)
     }
 
+    // Options > Pause Alerts: no sounds, banners or pop-up IM windows until a time you pick.
+    // Messages still arrive, count as unread and go into the alert history.
+    static func pausedUntil(now: Date = Date()) -> Date? {
+        let t = Prefs.d.double(forKey: "AlertsPausedUntil")
+        return t > now.timeIntervalSince1970 ? Date(timeIntervalSince1970: t) : nil
+    }
+
+    static var paused: Bool { pausedUntil() != nil }
+
+    private var resumeTimer: Timer?
+
+    func pause(until: Date?) {
+        Prefs.set("AlertsPausedUntil", until.map { $0.timeIntervalSince1970 as Any } ?? nil)
+        scheduleResume()
+        onPauseChanged?()
+    }
+
+    var onPauseChanged: (() -> Void)?
+
+    // Redraws the "Alerts paused" line away when the pause runs out.
+    func scheduleResume() {
+        resumeTimer?.invalidate()
+        guard let until = Notifier.pausedUntil() else { return }
+        resumeTimer = Timer.scheduledTimer(withTimeInterval: until.timeIntervalSinceNow + 0.5, repeats: false) { _ in
+            MainActor.assumeIsolated { Notifier.shared.onPauseChanged?() }
+        }
+    }
+
+    // 8 in the morning: today's if it's still ahead, else tomorrow's.
+    static func nextMorning(after now: Date = Date(), calendar: Calendar = .current) -> Date {
+        calendar.nextDate(after: now, matching: DateComponents(hour: 8, minute: 0, second: 0), matchingPolicy: .nextTime) ?? now.addingTimeInterval(12 * 3600)
+    }
+
+    static func pauseLabel(_ until: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let f = DateFormatter()
+        f.calendar = calendar
+        f.timeZone = calendar.timeZone
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = calendar.isDate(until, inSameDayAs: now) ? "h:mm a" : "EEE h:mm a"
+        return "Alerts paused until " + f.string(from: until)
+    }
+
     static func play(_ name: String) {
+        if paused { return }
         if Prefs.bool("Sounds", true) { NSSound(named: NSSound.Name(name))?.play() }
     }
 
@@ -244,4 +363,43 @@ func openExternal(_ url: String) {
     let l = url.lowercased()
     guard l.hasPrefix("http://") || l.hasPrefix("https://"), let u = URL(string: url) else { return }
     NSWorkspace.shared.open(u)
+}
+
+// "Tell Me When They Sign In": friends you always get a sign-in alert for, even with
+// Options > Friend Sign-in Alerts off. Per account.
+@MainActor
+enum SignInWatch {
+    static func list(_ s: Session) -> [String] { Prefs.strings("SignInWatch." + s.tokenKey) }
+    static func isOn(_ s: Session, _ userId: String) -> Bool { list(s).contains(userId) }
+    static func set(_ s: Session, _ userId: String, _ on: Bool) {
+        var l = list(s).filter { $0 != userId }
+        if on { l.append(userId) }
+        Prefs.set("SignInWatch." + s.tokenKey, l)
+        s.changed()
+    }
+
+    // Whether a friend signing in raises an alert: watched friends always, the rest when the
+    // option is on; never while you're Busy.
+    nonisolated static func shouldAlert(watched: Bool, optionOn: Bool, status: String) -> Bool {
+        status != "dnd" && (watched || optionOn)
+    }
+}
+
+// "last seen 2 h ago" under an offline friend.
+enum LastSeen {
+    static func describe(_ then: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let secs = max(0, now.timeIntervalSince(then))
+        if secs < 90 { return "last seen just now" }
+        if secs < 3600 { return "last seen \(Int(secs / 60)) min ago" }
+        if secs < 24 * 3600 { return "last seen \(Int(secs / 3600)) h ago" }
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: then), to: calendar.startOfDay(for: now)).day ?? Int(secs / 86400)
+        if days <= 1 { return "last seen yesterday" }
+        if days < 7 { return "last seen \(days) days ago" }
+        let f = DateFormatter()
+        f.calendar = calendar
+        f.timeZone = calendar.timeZone
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = calendar.component(.year, from: then) == calendar.component(.year, from: now) ? "MMM d" : "MMM d, yyyy"
+        return "last seen " + f.string(from: then)
+    }
 }

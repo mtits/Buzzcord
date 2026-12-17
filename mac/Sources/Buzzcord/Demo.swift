@@ -9,6 +9,10 @@ import CryptoKit
 //   --demo --alerts            40 mentions and 40 more alerts, and a new one after 20 s, to check
 //                              the newest-at-the-bottom order
 //   --demo --attach            files in the DM window's tray, and one over the limit (not attached)
+//   --demo --jump [text]       Jump to a Chat (Command+K), with the text typed in
+//   --demo --typing            Alyssa keeps typing, for "typing..." in the buddy list
+//   --demo --groups            the Arrange Groups window
+//   --demo --textsize 130      at another text size (90, 100, 115, 130), without saving it
 //   --demo --notice / --login / --about   also show the first-run notice (saves nothing), the
 //                              sign-in window and the About box
 @MainActor
@@ -81,6 +85,7 @@ enum Demo {
         ]
         s.inject("READY", ready)
         a.buddy.filter = ""
+        if s.lastSeenDate(xenia) == nil { s.noteLastSeen(xenia, at: Date().addingTimeInterval(-2 * 3600 - 600)) }
 
         // Your own profile with a Board (real game ids, so names and icons load).
         ProfileWindowController.demoProfiles[me] = ["user": user(me, "marc", "Marc"), "widgets": [
@@ -93,6 +98,16 @@ enum Demo {
         }
         if CommandLine.arguments.contains("--shots") { screenshotLook(s, [alyssa, me, ben, dina, xenia, carlo]) }
         if CommandLine.arguments.contains("--about") { app.about(nil) }
+        if let i = CommandLine.arguments.firstIndex(of: "--jump") {
+            let q = i + 1 < CommandLine.arguments.count && !CommandLine.arguments[i + 1].hasPrefix("--") ? CommandLine.arguments[i + 1] : ""
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { QuickSwitchController.demo(app, query: q) }
+        }
+        if CommandLine.arguments.contains("--groups") { GroupOrderWindowController.show() }
+        if CommandLine.arguments.contains("--typing") {
+            // Alyssa keeps typing to you, so the buddy list shows "typing..." under her name.
+            Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in MainActor.assumeIsolated { s.inject("TYPING_START", ["channel_id": dm, "user_id": alyssa]) } }
+            s.inject("TYPING_START", ["channel_id": dm, "user_id": alyssa])
+        }
         if CommandLine.arguments.contains("--unread") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { UnreadWindowController.show(app) } }
         if let i = CommandLine.arguments.firstIndex(of: "--donate") {
             if i + 1 < CommandLine.arguments.count { DonateView.demoShown = DonateQR(rawValue: CommandLine.arguments[i + 1]) }

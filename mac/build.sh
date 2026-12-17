@@ -10,11 +10,15 @@
 # Privacy & Security > Open Anyway): an Apple Development signature doesn't open on other Macs.
 set -e
 cd "${0:A:h}"
-VERSION=1.5.0
+VERSION=1.8.0
 
-swift build -c release --arch arm64 --arch x86_64 2>&1 | grep -v "^\[" || true
-BIN=".build/apple/Products/Release/Buzzcord"
-[[ -f "$BIN" ]] || { echo "Build failed"; exit 1; }
+# The build's own exit code decides, and the binary is taken from wherever this toolchain puts
+# it (older ones: .build/apple/Products/Release; Swift 6.4: .build/out/Products/Release). A fixed
+# path once picked up a stale binary from an older toolchain.
+swift build -c release --arch arm64 --arch x86_64 2>&1 | { grep -v "^\[" || true }
+[[ ${pipestatus[1]} -eq 0 ]] || { echo "Build failed"; exit 1; }
+BIN="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/Buzzcord"
+[[ -f "$BIN" ]] || { echo "Build failed: no binary at $BIN"; exit 1; }
 
 APP="build/Buzzcord.app"
 rm -rf "$APP"

@@ -94,7 +94,18 @@ struct BuddyRow: Identifiable {
 
 @MainActor
 enum BuddyRows {
-    static let order = ["Favorites", "Recent", "Groups", "Friends", "Offline", "Servers", "Requests"]
+    // Online friends who are in a game, by game and then by name, so a squad sits together.
+    // Only games count: listening, watching or a custom status doesn't put someone here.
+    static func playingFriends(_ s: Session) -> [String] {
+        let ids = s.relationships.filter { $0.value == 1 && s.presence($0.key).playingGame != nil }.map(\.key)
+        return ids.sorted { a, b in
+            let ga = s.presence(a).playingGame ?? "", gb = s.presence(b).playingGame ?? ""
+            let byGame = ga.localizedCaseInsensitiveCompare(gb)
+            if byGame != .orderedSame { return byGame == .orderedAscending }
+            let byName = s.name(a).localizedCaseInsensitiveCompare(s.name(b))
+            return byName != .orderedSame ? byName == .orderedAscending : a < b
+        }
+    }
 
     static func build(_ s: Session, _ list: BuddyListWindowController) -> [BuddyRow] {
         guard s.isReady, let me = s.me else { return [BuddyRow(id: "wait", kind: .note(s.connectionState == "Online" ? "Signing in..." : s.connectionState))] }
@@ -138,6 +149,13 @@ enum BuddyRows {
         sections["Friends"] = {
             group("Friends", "Friends (\(online.count)/\(friends.count))") {
                 for id in online { rows.append(BuddyRow(id: "f" + id, kind: .friend(id))) }
+            }
+        }
+        let playing = playingFriends(s)
+        sections["Playing"] = {
+            if playing.isEmpty { return }   // only there while someone's in a game
+            group("Playing", "Playing now (\(playing.count))") {
+                for id in playing { rows.append(BuddyRow(id: "pl" + id, kind: .friend(id))) }
             }
         }
         sections["Offline"] = {
@@ -198,7 +216,7 @@ enum BuddyRows {
             }
         }
 
-        for key in order { sections[key]?() }
+        for key in GroupOrder.current { sections[key]?() }
         return rows
     }
 
@@ -269,12 +287,18 @@ struct BuddyListView: View {
                 Spacer()
             }
             .buttonStyle(.borderless)
-            .font(.system(size: 12))
+            .font(.system(size: ts(12)))
             .padding(.horizontal, 10).padding(.vertical, 6)
             .background(Theme.panel)
-            HStack {
-                Text(session.connectionState).font(.system(size: 11)).foregroundStyle(Theme.sub)
+            HStack(spacing: 6) {
+                Text(session.connectionState).font(.system(size: ts(11))).foregroundStyle(Theme.sub)
                 Spacer()
+                let _ = session.revision
+                if let until = Notifier.pausedUntil() {
+                    Image(systemName: "bell.slash.fill").font(.system(size: ts(9))).foregroundStyle(Theme.sub)
+                    Text(Notifier.pauseLabel(until)).font(.system(size: ts(11))).foregroundStyle(Theme.sub).lineLimit(1)
+                    Button("Resume") { Notifier.shared.pause(until: nil) }.buttonStyle(.link).font(.system(size: ts(11)))
+                }
             }
             .padding(.horizontal, 10).padding(.bottom, 5)
             .background(Theme.panel)
@@ -298,7 +322,7 @@ struct BuddyHeader: View {
                 .help("Your profile and game lists")
             VStack(alignment: .leading, spacing: 3) {
                 let _ = session.revision
-                Text(session.me?.displayName ?? "Signing in...").font(.system(size: 15, weight: .bold)).lineLimit(1)
+                Text(session.me?.displayName ?? "Signing in...").font(.system(size: ts(15), weight: .bold)).lineLimit(1)
                 Menu {
                     Button("Available") { session.setStatus("online") }
                     Button("Away") { session.setStatus("idle") }
@@ -312,7 +336,7 @@ struct BuddyHeader: View {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
-                .font(.system(size: 12))
+                .font(.system(size: ts(12)))
                 Button {
                     if let text = askText(title: "Status message", message: "What should your friends see under your name? Leave it empty to clear it.",
                                           initial: session.customStatusText ?? "", ok: "Set", window: nil) {
@@ -323,7 +347,7 @@ struct BuddyHeader: View {
                         .italic().foregroundStyle(Theme.sub).lineLimit(1)
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 11))
+                .font(.system(size: ts(11)))
                 let _ = (games.running, rich.entries)
                 ForEach(Playing.items) { g in playing(g) }
             }
@@ -350,7 +374,7 @@ extension BuddyHeader {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .font(.system(size: 11))
+        .font(.system(size: ts(11)))
     }
 }
 
@@ -438,6 +462,9 @@ struct RowView: View {
             Button("Send Instant Message") { account?.openChat(userId: id) }
             Button("View Profile") { account?.showProfile(id, guildId: nil) }
             if let c = dmChannel(id) { pinButton(c) }
+            Button(SignInWatch.isOn(session, id) ? "Stop Telling Me When They Sign In" : "Tell Me When They Sign In") {
+                SignInWatch.set(session, id, !SignInWatch.isOn(session, id))
+            }
             Divider()
             Button("Remove Friend...") {
                 guard confirm("Remove \(session.name(id)) from your friends?", ok: "Remove") else { return }
@@ -496,8 +523,8 @@ struct RowView: View {
         switch row.kind {
         case .group(let key, let title):
             HStack(spacing: 5) {
-                Image(systemName: list.collapsed.contains(key) ? "chevron.right" : "chevron.down").font(.system(size: 9, weight: .bold))
-                Text(title).font(.system(size: 12, weight: .bold))
+                Image(systemName: list.collapsed.contains(key) ? "chevron.right" : "chevron.down").font(.system(size: ts(9), weight: .bold))
+                Text(title).font(.system(size: ts(12), weight: .bold))
             }
             .foregroundStyle(Theme.groupText)
             .padding(.horizontal, 8).padding(.vertical, 4)
@@ -510,55 +537,55 @@ struct RowView: View {
         case .groupChat(let c):
             HStack(spacing: 6) {
                 Image(systemName: "person.2.fill").foregroundStyle(Color(red: 0.95, green: 0.7, blue: 0.1)).frame(width: 18)
-                Text(session.title(c)).font(.system(size: 12, weight: session.isUnread(c) ? .bold : .semibold)).lineLimit(1)
+                Text(session.title(c)).font(.system(size: ts(12), weight: session.isUnread(c) ? .bold : .semibold)).lineLimit(1)
                 Spacer(minLength: 0)
                 badge(session.mentionCount(c.id))
             }
             .padding(.horizontal, 8).padding(.vertical, 4)
         case .guild(let g, let open):
             HStack(spacing: 6) {
-                Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.sub).frame(width: 8)
+                Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: ts(8), weight: .bold)).foregroundStyle(Theme.sub).frame(width: 8)
                 if let icon = g.iconUrl(64) {
                     RemoteImage(url: icon, corner: 9).frame(width: 18, height: 18)
                 } else {
                     Circle().fill(Theme.accentLight).frame(width: 18, height: 18)
-                        .overlay(Text(String(g.name.prefix(1))).font(.system(size: 9, weight: .bold)))
+                        .overlay(Text(String(g.name.prefix(1))).font(.system(size: ts(9), weight: .bold)))
                 }
                 let meId = session.me?.id ?? ""
                 let unread = g.channels.values.contains { $0.isText && session.isUnread($0) && g.canView($0, me: meId) }
-                Text(g.name).font(.system(size: 12, weight: unread ? .bold : .regular)).lineLimit(1)
+                Text(g.name).font(.system(size: ts(12), weight: unread ? .bold : .regular)).lineLimit(1)
                     .foregroundStyle(session.isGuildMuted(g.id) ? Theme.sub : Color.primary)
                 Spacer(minLength: 0)
                 badge(g.channels.keys.reduce(0) { $0 + session.mentionCount($1) })
             }
             .padding(.horizontal, 8).padding(.vertical, 4)
         case .category(let name):
-            Text(name).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.sub)
+            Text(name).font(.system(size: ts(10), weight: .semibold)).foregroundStyle(Theme.sub)
                 .padding(.horizontal, 8).padding(.top, 5).padding(.bottom, 1)
         case .channel(let c, let g, let showGuild):
             HStack(spacing: 4) {
                 Text("#").foregroundStyle(Theme.sub)
-                Text(c.name ?? "").font(.system(size: 12, weight: session.isUnread(c) ? .bold : .regular)).lineLimit(1)
+                Text(c.name ?? "").font(.system(size: ts(12), weight: session.isUnread(c) ? .bold : .regular)).lineLimit(1)
                     .foregroundStyle(session.isMuted(c) ? Theme.sub : Color.primary)
-                if showGuild, let g { Text("- " + g.name).font(.system(size: 11)).foregroundStyle(Theme.sub).lineLimit(1) }
+                if showGuild, let g { Text("- " + g.name).font(.system(size: ts(11))).foregroundStyle(Theme.sub).lineLimit(1) }
                 if Favorites.isFollowed(session, c.id) { Circle().fill(Theme.accent).frame(width: 5, height: 5) }
                 Spacer(minLength: 0)
                 badge(session.mentionCount(c.id))
             }
-            .font(.system(size: 12))
+            .font(.system(size: ts(12)))
             .padding(.horizontal, 8).padding(.vertical, 2)
         case .voice(let c, _):
             HStack(spacing: 4) {
-                Image(systemName: "speaker.wave.2.fill").font(.system(size: 10))
+                Image(systemName: "speaker.wave.2.fill").font(.system(size: ts(10)))
                     .foregroundStyle(VoiceManager.shared.isIn(session, c.id) ? Theme.activity : Theme.sub)
-                Text(c.name ?? "").font(.system(size: 12)).lineLimit(1)
+                Text(c.name ?? "").font(.system(size: ts(12))).lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 8).padding(.vertical, 2)
         case .voiceUser(let id):
             HStack(spacing: 5) {
                 RemoteImage(url: session.user(id).avatarUrl(64), corner: 8).frame(width: 16, height: 16)
-                Text(session.name(id)).font(.system(size: 11)).lineLimit(1)
+                Text(session.name(id)).font(.system(size: ts(11))).lineLimit(1)
             }
             .padding(.horizontal, 8).padding(.vertical, 1)
         case .pending(let id, let incoming):
@@ -567,8 +594,8 @@ struct RowView: View {
                 HStack(spacing: 6) {
                     RemoteImage(url: session.user(id).avatarUrl(64), corner: 3).frame(width: 26, height: 26)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(session.name(id)).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                        Text(incoming ? "wants to be your friend" : "request sent").font(.system(size: 10)).foregroundStyle(Theme.sub)
+                        Text(session.name(id)).font(.system(size: ts(12), weight: .semibold)).lineLimit(1)
+                        Text(incoming ? "wants to be your friend" : "request sent").font(.system(size: ts(10))).foregroundStyle(Theme.sub)
                     }
                     Spacer(minLength: 0)
                 }
@@ -584,9 +611,9 @@ struct RowView: View {
             .controlSize(.small)
             .padding(.horizontal, 8).padding(.vertical, 4)
         case .note(let text):
-            Text(text).font(.system(size: 12)).foregroundStyle(Theme.sub).padding(10)
+            Text(text).font(.system(size: ts(12))).foregroundStyle(Theme.sub).padding(10)
         case .addFriend(let q):
-            Label("Add \"\(q)\" as a friend...", systemImage: "person.badge.plus").font(.system(size: 12))
+            Label("Add \"\(q)\" as a friend...", systemImage: "person.badge.plus").font(.system(size: ts(12)))
                 .foregroundStyle(Theme.accent).padding(.horizontal, 8).padding(.vertical, 5)
         }
     }
@@ -596,9 +623,19 @@ struct RowView: View {
         return HStack(spacing: 6) {
             StatusIcon(status: p.status, size: 16)
             VStack(alignment: .leading, spacing: 1) {
-                Text(session.name(id)).font(.system(size: 12, weight: unread ? .heavy : .semibold)).lineLimit(1)
-                if let sum = p.summary, !sum.isEmpty {
-                    Text(sum).font(.system(size: 11)).foregroundStyle(p.mainActivity != nil ? Theme.activity : Theme.sub).lineLimit(1)
+                HStack(spacing: 3) {
+                    Text(session.name(id)).font(.system(size: ts(12), weight: unread ? .heavy : .semibold)).lineLimit(1)
+                    if let id, SignInWatch.isOn(session, id) {
+                        Image(systemName: "bell.fill").font(.system(size: ts(8))).foregroundStyle(Theme.accent).help("You're told when they sign in")
+                    }
+                }
+                // While they type to you, "typing..." takes the place of their status line.
+                if session.isTyping(id) {
+                    Text("typing...").font(.system(size: ts(11))).italic().foregroundStyle(Theme.accent).lineLimit(1)
+                } else if let sum = p.summary, !sum.isEmpty {
+                    Text(sum).font(.system(size: ts(11))).foregroundStyle(p.mainActivity != nil ? Theme.activity : Theme.sub).lineLimit(1)
+                } else if p.status == "offline", let seen = session.lastSeenDate(id), session.relationships[id ?? ""] == 1 {
+                    Text(LastSeen.describe(seen)).font(.system(size: ts(11))).foregroundStyle(Theme.sub).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
@@ -610,7 +647,7 @@ struct RowView: View {
 
     @ViewBuilder private func badge(_ n: Int) -> some View {
         if n > 0 {
-            Text(n > 99 ? "99+" : "\(n)").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+            Text(n > 99 ? "99+" : "\(n)").font(.system(size: ts(10), weight: .bold)).foregroundStyle(.white)
                 .padding(.horizontal, 5).padding(.vertical, 1)
                 .background(Capsule().fill(Color.red))
         }

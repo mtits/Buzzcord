@@ -175,7 +175,7 @@ struct SearchView: View {
                 Button("Search", action: go).keyboardShortcut(.defaultAction)
             }
             WebHost(web: pane.web).overlay(RoundedRectangle(cornerRadius: 3).stroke(Theme.accentLight))
-            HStack { Text(model.status).font(.system(size: 11)).foregroundStyle(Theme.sub); Spacer() }
+            HStack { Text(model.status).font(.system(size: ts(11))).foregroundStyle(Theme.sub); Spacer() }
         }
         .padding(8)
         .background(Theme.panel)
@@ -438,7 +438,7 @@ struct AlertsView: View {
                 if model.tab == 1 { Button("Clear history", action: clearHistory) }
             }
             WebHost(web: pane.web).overlay(RoundedRectangle(cornerRadius: 3).stroke(Theme.accentLight))
-            HStack { Text(model.status).font(.system(size: 11)).foregroundStyle(Theme.sub); Spacer() }
+            HStack { Text(model.status).font(.system(size: ts(11))).foregroundStyle(Theme.sub); Spacer() }
         }
         .padding(8)
         .background(Theme.panel)

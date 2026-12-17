@@ -21,12 +21,12 @@ struct MemberPanel: View {
     var body: some View {
         let (title, rows) = build()
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.accent).padding(.leading, 2)
+            Text(title).font(.system(size: ts(12), weight: .bold)).foregroundStyle(Theme.accent).padding(.leading, 2)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(rows) { r in
                         if let h = r.header {
-                            Text(h).font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.sub)
+                            Text(h).font(.system(size: ts(10), weight: .bold)).foregroundStyle(Theme.sub)
                                 .padding(.horizontal, 6).padding(.top, 8).padding(.bottom, 2)
                         } else {
                             member(r)
@@ -55,10 +55,10 @@ struct MemberPanel: View {
                     StatusIcon(status: r.status, size: 10).offset(x: 2, y: 2)
                 }
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(r.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                    Text(r.name).font(.system(size: ts(12), weight: .semibold)).lineLimit(1)
                         .foregroundStyle(r.color != 0 ? Color(red: Double((r.color >> 16) & 0xFF) / 255, green: Double((r.color >> 8) & 0xFF) / 255, blue: Double(r.color & 0xFF) / 255) : Color.primary)
                         .opacity(r.status == "offline" ? 0.55 : 1)
-                    if let a = r.activity, !a.isEmpty { Text(a).font(.system(size: 10)).foregroundStyle(Theme.sub).lineLimit(1) }
+                    if let a = r.activity, !a.isEmpty { Text(a).font(.system(size: ts(10))).foregroundStyle(Theme.sub).lineLimit(1) }
                 }
                 Spacer(minLength: 0)
             }
