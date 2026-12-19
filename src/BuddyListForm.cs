@@ -39,6 +39,8 @@ namespace Buzzcord
         const TextFormatFlags MeasureFlags = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
         readonly ActivityCard card = new ActivityCard { Dock = DockStyle.Bottom, Height = 0 };
         readonly VoiceBar voiceBar;
+        // Bottom right, only while something is unread: opens the Unread Messages window.
+        readonly ToolStripStatusLabel unreadLink = new ToolStripStatusLabel { IsLink = true, Visible = false, LinkBehavior = LinkBehavior.HoverUnderline };
         readonly ToolStripStatusLabel state = new ToolStripStatusLabel { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
         readonly Timer rebuildTimer = new Timer { Interval = 400 };
         readonly Timer tick = new Timer { Interval = 1000 };
@@ -130,6 +132,12 @@ namespace Buzzcord
 
             var strip = new StatusStrip { SizingGrip = true, BackColor = Icons.Panel };
             strip.Items.Add(state);
+            strip.ShowItemToolTips = true;
+            unreadLink.ForeColor = unreadLink.LinkColor = unreadLink.VisitedLinkColor = unreadLink.ActiveLinkColor = Color.FromArgb(0xE5, 0x48, 0x4D);
+            unreadLink.ToolTipText = "Show what the red dot on the tray icon is about (Ctrl+Shift+U)";
+            unreadLink.Click += (s, e) => UnreadForm.Open(app);
+            unreadLink.Font = new Font(unreadLink.Font, FontStyle.Bold);
+            strip.Items.Add(unreadLink);
 
             // Search box over the list; filters friends, chats and channels as you type.
             search.Font = Dpi.F("Tahoma", 9f);
@@ -645,7 +653,7 @@ namespace Buzzcord
             sections["Favorites"] = () =>
             {
                 if (pinned.Count == 0) return;
-                AddGroup(rows, "Favorites", "Favorites (" + pinned.Count + ")", () =>
+                AddGroup(rows, "Favorites", "Favorites (" + pinned.Count + ")" + UnreadNote(s, id => pinned.Exists(c => c.Id == id)), () =>
                 {
                     foreach (var c in pinned)
                     {
@@ -703,14 +711,14 @@ namespace Buzzcord
             sections["Groups"] = () =>
             {
                 if (groups.Count == 0) return;
-                AddGroup(rows, "Groups", "Group chats (" + groups.Count + ")", () =>
+                AddGroup(rows, "Groups", "Group chats (" + groups.Count + ")" + UnreadNote(s, id => groups.Exists(c => c.Id == id)), () =>
                 {
                     foreach (var c in groups) rows.Add(new Row { Kind = Kind.Group, Channel = c, Key = "c" + c.Id, Height = 24 });
                 });
             };
 
             // Servers and their channels.
-            sections["Servers"] = () => AddGroup(rows, "Servers", "Servers (" + s.GuildOrder.Count + ")", () =>
+            sections["Servers"] = () => AddGroup(rows, "Servers", "Servers (" + s.GuildOrder.Count + ")" + UnreadNote(s, id => !s.PrivateChannels.ContainsKey(id)), () =>
             {
                 foreach (var gid in s.GuildOrder)
                 {
@@ -834,8 +842,25 @@ namespace Buzzcord
             if (!collapsed.Contains(key)) children();
         }
 
+        // " - 2 unread" for a group's header, so a collapsed group still shows where the tray's red
+        // dot comes from. Counts the same entries as the dot and the Unread Messages window.
+        public static string UnreadNote(Session s, Predicate<string> inGroup)
+        {
+            int n = 0;
+            foreach (var e in s.UnreadEntries()) if (inGroup(e.Key)) n += e.Value;
+            return n > 0 ? " - " + n + " unread" : "";
+        }
+
+        void UpdateUnreadLink()
+        {
+            int n = UnreadCount();
+            unreadLink.Text = n + " unread";
+            unreadLink.Visible = n > 0;
+        }
+
         void Fill(List<Row> rows)
         {
+            UpdateUnreadLink();
             shownUsers.Clear();
             foreach (var r in rows) if (r.Id != null) shownUsers.Add(r.Id);
             list.SetRows(new List<object>(rows));
