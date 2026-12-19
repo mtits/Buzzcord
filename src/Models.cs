@@ -339,6 +339,13 @@ namespace Buzzcord
             return string.CompareOrdinal(a, b);
         }
 
+        // The id a message sent at this moment would have.
+        public static string At(DateTime utc)
+        {
+            long ms = (long)(utc - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
+            return ((ms - 1420070400000L) << 22).ToString();
+        }
+
         public static DateTime Time(string id)
         {
             long v;

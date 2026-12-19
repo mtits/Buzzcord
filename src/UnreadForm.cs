@@ -271,6 +271,12 @@ namespace Buzzcord
                     d.Previews.Add((author != null ? s.NameOf(author.Str("id")) : "?") + ": " + text.Replace("\r", " ").Replace("\n", " "));
                 }
             }
+            catch (ApiException ex)
+            {
+                d.Problem = ex.Status == 403 || ex.Status == 404
+                    ? "This chat is gone, or you can't open it any more. Mark it as read to clear it."
+                    : "Couldn't load the messages: " + ex.Message;
+            }
             catch (Exception ex)
             {
                 d.Problem = "Couldn't load the messages: " + ex.Message;
@@ -288,7 +294,9 @@ namespace Buzzcord
             Detail d;
             details.TryGetValue(key, out d);
             if (c != null && c.LastMessageId != null) s.MarkRead(c);
-            else if (d != null && d.LastId != null) s.MarkRead(channelId, d.LastId);
+            // Nothing known about its messages (a deleted channel, or one you lost access to): read up
+            // to now, or the red dot could never be cleared.
+            else s.MarkRead(channelId, d != null && d.LastId != null ? d.LastId : Snowflake.At(DateTime.UtcNow));
             details.Remove(key);
             Rebuild(false);
         }

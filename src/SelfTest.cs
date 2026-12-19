@@ -1256,7 +1256,10 @@ namespace Buzzcord
             entries.Sort(StringComparer.Ordinal);
             Assert(string.Join(",", entries) == "11=1,12=1,21=2,99=1", "entries: " + string.Join(",", entries));
             Assert(s.BadgeCount() == 5, "the tray number is the Unread window's rows added up, got " + s.BadgeCount());
-            s.MarkRead("99", recent);
+            Assert(BuddyListForm.UnreadNote(s, id => !s.PrivateChannels.ContainsKey(id)) == " - 3 unread", "Servers header counts mentions, threads included");
+            Assert(BuddyListForm.UnreadNote(s, id => id == "14") == "", "a group with nothing unread has no note");
+            Assert(Math.Abs((DateTime.Now - Snowflake.Time(Snowflake.At(DateTime.UtcNow))).TotalSeconds) < 5, "Snowflake.At round trip");
+            s.MarkRead("99", Snowflake.At(DateTime.UtcNow));
             Assert(s.BadgeCount() == 4, "marking a thread read clears it");
             Assert(Session.NeverOpenedCounts(s.FindChannel("11"), SnowflakeDaysAgo(13.9), DateTime.Now), "13.9 days old counts");
             Assert(!Session.NeverOpenedCounts(s.FindChannel("11"), SnowflakeDaysAgo(14.1), DateTime.Now), "14.1 days old doesn't");
@@ -1531,6 +1534,14 @@ namespace Buzzcord
             s.ReadStates["500"] = SnowflakeDaysAgo(0.5);
             s.Mentions["911"] = 2;
             s.Mentions["123456789012345678"] = 1;   // a thread Buzzcord hasn't loaded
+            Favorites.SetFollowed(s, "911", true);   // any change redraws the list
+            Pump(800);
+            Capture(list, Path.Combine(dir, "buddylist-unread.png"));
+            Theme.ForceForTest(true);
+            Pump(600);
+            Capture(list, Path.Combine(dir, "buddylist-unread-dark.png"));
+            Theme.ForceForTest(false);
+            Pump(300);
             UnreadForm.Open(app);
             Pump(3000);
             foreach (Form f in Application.OpenForms) if (f is UnreadForm) { Capture(f, Path.Combine(dir, "unread.png")); f.Close(); break; }

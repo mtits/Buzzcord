@@ -15,9 +15,9 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("A lightweight, old-school messenger for Discord")]
 [assembly: AssemblyCompany("Marc Turtal")]
 [assembly: AssemblyCopyright("Â© 2026 Marc Turtal")]
-[assembly: AssemblyVersion("1.7.0.0")]
-[assembly: AssemblyFileVersion("1.7.0.0")]
-[assembly: AssemblyInformationalVersion("1.7.0")]
+[assembly: AssemblyVersion("1.9.0.0")]
+[assembly: AssemblyFileVersion("1.9.0.0")]
+[assembly: AssemblyInformationalVersion("1.9.0")]
 
 namespace Buzzcord
 {
@@ -209,7 +209,13 @@ namespace Buzzcord
                 menu.Items.Add(new ToolStripSeparator());
                 var hk = GlobalHotkey.Saved;
                 menu.Items.Add(new ToolStripMenuItem("Show buddy lists", null, (a, b) => ShowAll()) { ShortcutKeyDisplayString = hk != null ? hk.ToString() : null });
-                menu.Items.Add(new ToolStripMenuItem("Unread messages", null, (a, b) => UnreadForm.Open(this)) { ShortcutKeyDisplayString = "Ctrl+Shift+U" });
+                int unread = 0;
+                foreach (var w in windows) unread += w.UnreadCount();
+                menu.Items.Add(new ToolStripMenuItem("Unread messages" + (unread > 0 ? " (" + unread + ")" : ""), null, (a, b) => UnreadForm.Open(this))
+                {
+                    ShortcutKeyDisplayString = "Ctrl+Shift+U",
+                    Font = new Font(menu.Font, unread > 0 ? FontStyle.Bold : FontStyle.Regular)
+                });
                 menu.Items.Add(new ToolStripSeparator());
                 menu.Items.Add("Add account...", null, (a, b) => AddAccount());
                 menu.Items.Add("Rich presence status", null, (a, b) => MessageBox.Show(RpcStatus(), "Buzzcord"));
