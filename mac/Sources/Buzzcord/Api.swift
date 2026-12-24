@@ -79,6 +79,8 @@ final class Api: @unchecked Sendable {
     static let base = "https://discord.com/api/v9"
     // Plugged in by the app: shows Discord's captcha and returns the solved key (nil if closed).
     nonisolated(unsafe) static var solveCaptcha: ((JObj) async -> String?)?
+    // Answers in Discord's place, for the demo and the tests: with it set, nothing here touches the network.
+    @MainActor static var stub: (@MainActor (_ method: String, _ path: String, _ body: Any?) throws -> Any?)?
 
     let token: String
     private let http: URLSession
@@ -127,6 +129,7 @@ final class Api: @unchecked Sendable {
     }
 
     @discardableResult func send(_ method: String, _ path: String, _ body: Any?, headers: [String: String] = [:]) async throws -> Any? {
+        if let stub = await Api.stub { return try await stub(method, path, body) }
         var headers = headers
         var captchaTried = false
         var attempt = 0
@@ -180,6 +183,7 @@ final class Api: @unchecked Sendable {
     // that names the uploaded file.
     // progress gets 0...1 as the bytes go out (on a background queue).
     func uploadFile(_ channelId: String, _ file: URL, index: Int, progress: (@Sendable (Double) -> Void)? = nil) async throws -> JObj {
+        if await Api.stub != nil { return ["id": String(index), "filename": file.lastPathComponent, "uploaded_filename": "stub/" + file.lastPathComponent] }
         let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         let slot = try await post("/channels/\(channelId)/attachments", ["files": [
             ["filename": file.lastPathComponent, "file_size": size, "id": String(index), "is_clip": false] as JObj,
@@ -198,6 +202,7 @@ final class Api: @unchecked Sendable {
     }
 
     static func getString(_ url: String) async throws -> String {
+        if await stub != nil { return "{}" }
         let (data, _) = try await plain.data(from: URL(string: url)!)
         return String(decoding: data, as: UTF8.self)
     }
@@ -232,9 +237,13 @@ enum Log {
 }
 
 enum AppPaths {
+    // The demo and the tests get a folder of their own, so they never write among your files.
     static let support: URL = {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Buzzcord")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let fm = FileManager.default
+        let own = CommandLine.arguments.contains("--demo") || NSClassFromString("XCTestCase") != nil
+        let dir = own ? fm.temporaryDirectory.appendingPathComponent("Buzzcord demo")
+            : fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Buzzcord")
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }()
 }

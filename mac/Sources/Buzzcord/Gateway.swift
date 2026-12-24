@@ -44,7 +44,7 @@ final class Gateway {
     private var seq: Int64 = -1
     private var acked = true
     private var stopped = false
-    private(set) var connected = false
+    var connected = false   // set from outside only by the demo
 
     var onDispatch: ((String, JObj) -> Void)?
     var onState: ((String) -> Void)?

@@ -2,7 +2,14 @@ import Combine
 import Foundation
 
 enum Prefs {
-    static let d = UserDefaults.standard
+    // The demo has the app's bundle id, so it gets settings of its own instead of yours.
+    static let d: UserDefaults = {
+        let name = "Buzzcord demo"
+        guard CommandLine.arguments.contains("--demo"), let demo = UserDefaults(suiteName: name) else { return .standard }
+        demo.removePersistentDomain(forName: name)
+        demo.set(AppPaths.support.appendingPathComponent("Buzzcord Saved").path, forKey: "SaveFolder")
+        return demo
+    }()
     static func bool(_ k: String, _ def: Bool) -> Bool { d.object(forKey: k) == nil ? def : d.bool(forKey: k) }
     static func set(_ k: String, _ v: Any?) { d.set(v, forKey: k) }
     static func string(_ k: String) -> String? { d.string(forKey: k) }
