@@ -87,7 +87,14 @@ if ($Test -or $Live -or $Ui) {
     if ($Ui) { $a += @('--ui', (Join-Path $bin $uiName)) }
     if ($Dpi) { $a += '--dpi' }
     if ($TextSize) { $a += @('--text', "$TextSize") }   # Options > Text size, in percent
-    $code = Invoke-Exe $exe $a
+    # The exe itself where Windows allows it, as people run it; inside PowerShell it can't share a screen.
+    try {
+        $p = Start-Process $exe -ArgumentList ($a | ForEach-Object { if ($_ -match ' ') { "`"$_`"" } else { $_ } }) -PassThru
+        [void]$p.Handle   # or ExitCode stays empty
+        $p.WaitForExit()
+        $code = $p.ExitCode
+    }
+    catch { $code = Invoke-Exe $exe $a }
     Get-Content $report
     if ($code -ne 0) { throw 'Self-test failed' }
 }

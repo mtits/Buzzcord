@@ -81,6 +81,7 @@ namespace Buzzcord
                 call.StopSharing();
                 if (call.CameraOn) call.SetCamera(false, 0, 0);
                 call.ShowVideo(false);
+                Native.FreeEdge();
                 if (current == this) current = null;
             };
             call.ShowVideo(true);

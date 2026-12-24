@@ -451,7 +451,7 @@ namespace Buzzcord
             }
             return Json.O("key", v.Session.TokenKey, "channel", v.ChannelId, "title", v.Title, "state", v.Error ?? (v.Securing ? "Securing the call…" : v.State),
                 "connected", v.Connected, "ping", v.PingMs, "muted", v.Muted, "deaf", v.Deafened,
-                "camera", v.CameraOn, "sharing", v.Sharing, "maxScreen", (long)v.MaxScreenHeight, "code", v.Encrypted ? v.PrivacyCode : null, "people", people);
+                "camera", v.CameraOn, "sharing", v.Sharing, "maxScreen", Native.Hosted ? 0L : (long)v.MaxScreenHeight, "code", v.Encrypted ? v.PrivacyCode : null, "people", people);
         }
     }
 }

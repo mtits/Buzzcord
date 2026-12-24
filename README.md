@@ -141,6 +141,8 @@ An unsigned build is blocked by Smart App Control, so `run.ps1` runs it inside P
 powershell -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File run.ps1
 ```
 
+Sharing your screen doesn't work in a copy started this way; the rest of a call does.
+
 The log is `%APPDATA%\Buzzcord\buzzcord.log`.
 
 ## License

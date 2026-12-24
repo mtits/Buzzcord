@@ -1743,7 +1743,7 @@ namespace Buzzcord
                     break;
                 }
             RenderModern(app, s, dir);
-            captchaOutcome += "; video call: " + RenderCall(dir) + "; real capture: " + RenderRealShare();
+            captchaOutcome += "; video call: " + RenderCall(dir) + "; real capture: " + RenderRealShare() + ", " + RenderAfterShare();
             app.Windows.Remove(list);
             chat.Close();
             list.Exiting = true;

@@ -455,6 +455,7 @@ namespace Buzzcord
         // filmed): allowed, encoded, and seen by a viewer.
         internal static string RenderRealShare()
         {
+            if (Native.Hosted) return "skipped, it needs the exe itself";
             bool devices = VoiceManager.OpenDevices;
             VoiceManager.OpenDevices = false;
             SynchronizationContext.SetSynchronizationContext(new System.Windows.Forms.WindowsFormsSynchronizationContext());
@@ -481,6 +482,24 @@ namespace Buzzcord
                 }
             }
             finally { VoiceManager.OpenDevices = devices; CallWindow.ExtraArguments = ""; CallWindow.DataFolder = "WebView2-call"; if (CallWindow.ForTest != null) CallWindow.ForTest.Close(); }
+        }
+
+        // After a share, Edge still starts: Windows may have marked it with a setting that stops it.
+        internal static string RenderAfterShare()
+        {
+            using (var f = new System.Windows.Forms.Form { ShowInTaskbar = false })
+            using (var v = new Microsoft.Web.WebView2.WinForms.WebView2())
+            {
+                f.Controls.Add(v);
+                f.Show();
+                CaptchaForm.UseLoader();
+                var env = Microsoft.Web.WebView2.Core.CoreWebView2Environment.CreateAsync(null, System.IO.Path.Combine(Settings.Folder, "WebView2-after"));
+                PumpUntil("no Edge environment", 10, () => env.IsCompleted);
+                var start = v.EnsureCoreWebView2Async(env.Result);
+                PumpUntil("Edge never answered", 15, () => start.IsCompleted);
+                if (start.IsFaulted) throw new Exception("Edge doesn't start after a share: " + start.Exception.GetBaseException().Message);
+                return "Edge starts again";
+            }
         }
     }
 }

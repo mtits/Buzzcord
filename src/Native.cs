@@ -75,6 +75,32 @@ namespace Buzzcord
                 if (!(k.GetValue(name) is int) || (int)k.GetValue(name) != value) k.SetValue(name, value, Microsoft.Win32.RegistryValueKind.DWord);
         }
 
+        // Buzzcord running inside another program: PowerShell, through run.ps1. Windows' screen capture
+        // freezes there, so such a copy doesn't share the screen.
+        public static readonly bool Hosted = !string.Equals(System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName,
+            System.Reflection.Assembly.GetExecutingAssembly().Location, StringComparison.OrdinalIgnoreCase);
+
+        // Sharing a window from a copy hosted by PowerShell (run.ps1) makes Windows save "HIGHDPIAWARE"
+        // for Edge's engine, and with that no app's WebView2 starts again (0x8007139F). Buzzcord.exe
+        // itself doesn't cause it. Take exactly that setting away; other apps' settings stay.
+        public static void FreeEdge()
+        {
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers", true))
+                {
+                    if (k == null) return;
+                    foreach (var name in k.GetValueNames())
+                    {
+                        if (!name.EndsWith(@"\msedgewebview2.exe", StringComparison.OrdinalIgnoreCase) || (k.GetValue(name) as string) != "HIGHDPIAWARE") continue;
+                        k.DeleteValue(name, false);
+                        Program.Log("removed the Windows setting that stops Edge's engine from starting");
+                    }
+                }
+            }
+            catch (Exception ex) { Program.Log("Edge's Windows setting: " + ex.Message); }
+        }
+
         [ComImport, Guid("56FDF344-FD6D-11d0-958A-006097C9A090")]
         class CTaskbarList { }
 

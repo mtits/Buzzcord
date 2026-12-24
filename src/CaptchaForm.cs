@@ -24,6 +24,7 @@ namespace Buzzcord
         // run, and the modern layout's window needs it too.
         internal static void UseLoader()
         {
+            Native.FreeEdge();
             if (loaderSet) return;
             CoreWebView2Environment.SetLoaderDllFolderPath(Shortcuts.BinDir);
             loaderSet = true;
