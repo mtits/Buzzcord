@@ -105,10 +105,12 @@ struct VoiceState {
     var guildId: String?
     var sessionId: String?
     var selfMute = false, selfDeaf = false, mute = false, deaf = false
+    var selfVideo = false, selfStream = false   // camera on, sharing a screen
 
     static func from(_ j: JObj, _ guildId: String?) -> VoiceState {
         VoiceState(userId: j.str("user_id") ?? "", channelId: j.str("channel_id"), guildId: j.str("guild_id") ?? guildId, sessionId: j.str("session_id"),
-                   selfMute: j.bool("self_mute"), selfDeaf: j.bool("self_deaf"), mute: j.bool("mute"), deaf: j.bool("deaf"))
+                   selfMute: j.bool("self_mute"), selfDeaf: j.bool("self_deaf"), mute: j.bool("mute"), deaf: j.bool("deaf"),
+                   selfVideo: j.bool("self_video"), selfStream: j.bool("self_stream"))
     }
 }
 

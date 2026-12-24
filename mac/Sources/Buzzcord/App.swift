@@ -704,6 +704,11 @@ enum Favorites {
         s.changed()
     }
 
+    // Servers share the list with chats, as "g<id>": an old server's first channel has the server's own id.
+    static func isServerPinned(_ s: Session, _ guildId: String) -> Bool { isPinned(s, "g" + guildId) }
+    static func setServerPinned(_ s: Session, _ guildId: String, _ on: Bool) { setPinned(s, "g" + guildId, on) }
+    static func pinnedServer(_ s: Session, _ pin: String) -> Guild? { pin.hasPrefix("g") ? s.guilds[String(pin.dropFirst())] : nil }
+
     static func isFollowed(_ s: Session, _ cid: String) -> Bool { Prefs.strings("Followed." + s.tokenKey).contains(cid) }
     static func setFollowed(_ s: Session, _ cid: String, _ on: Bool) {
         var list = Prefs.strings("Followed." + s.tokenKey).filter { $0 != cid }
