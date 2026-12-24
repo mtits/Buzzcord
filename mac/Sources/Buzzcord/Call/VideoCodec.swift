@@ -16,13 +16,14 @@ final class VideoEncoder: @unchecked Sendable {
     private var session: VTCompressionSession?
     private var shape = (0, 0), size = (0, 0)
     private var bps = 1_500_000
-    private var wantKey = true, soft = false, stopped = false
+    private var wantKey = true, soft: Bool, stopped = false
     private var last: CVPixelBuffer?, lastAt = 0.0
     private var waiting = 0, errors = 0
     private var idle: DispatchSourceTimer?
 
-    init(max: Int, onPicture: @escaping ([UInt8], UInt32) -> Void, onSize: @escaping (Int, Int) -> Void, onFail: @escaping (String) -> Void) {
+    init(max: Int, soft: Bool = false, onPicture: @escaping ([UInt8], UInt32) -> Void, onSize: @escaping (Int, Int) -> Void, onFail: @escaping (String) -> Void) {
         self.max = max
+        self.soft = soft
         self.onPicture = onPicture
         self.onSize = onSize
         self.onFail = onFail
@@ -84,8 +85,9 @@ final class VideoEncoder: @unchecked Sendable {
         guard status == noErr, let made else { failed(status); return false }
         func set(_ key: CFString, _ value: Any) { VTSessionSetProperty(made, key: key, value: value as CFTypeRef) }
         set(kVTCompressionPropertyKey_RealTime, true)
-        // The plain profile every phone and browser reads.
-        set(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel)
+        // The plain profile every phone and browser reads. The software encoder only knows it as
+        // Baseline, and with its own choice it holds on to more pictures than we let wait.
+        set(kVTCompressionPropertyKey_ProfileLevel, soft ? kVTProfileLevel_H264_Baseline_AutoLevel : kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel)
         set(kVTCompressionPropertyKey_AllowFrameReordering, false)
         set(kVTCompressionPropertyKey_ExpectedFrameRate, 30)
         set(kVTCompressionPropertyKey_MaxKeyFrameInterval, Int32.max)   // full pictures only when somebody asks
@@ -163,21 +165,29 @@ final class VideoDecoder: @unchecked Sendable {
     private let onFrame: (CVPixelBuffer) -> Void, onBroken: () -> Void
     private var session: VTDecompressionSession?, format: CMVideoFormatDescription?
     private var settings: [[UInt8]] = []
-    private var needKey = true, soft = false, waiting = 0
+    private var needKey = true, asked = false, soft: Bool, waiting = 0
 
-    init(onFrame: @escaping (CVPixelBuffer) -> Void, onBroken: @escaping () -> Void) { self.onFrame = onFrame; self.onBroken = onBroken }
+    init(soft: Bool = false, onFrame: @escaping (CVPixelBuffer) -> Void, onBroken: @escaping () -> Void) {
+        self.soft = soft
+        self.onFrame = onFrame
+        self.onBroken = onBroken
+    }
     deinit { if let session { VTDecompressionSessionInvalidate(session) } }
 
     // One Annex B picture. time: 90 kHz.
     func add(_ frame: [UInt8], key: Bool, time: UInt32) {
         q.async { [self] in
-            if needKey && !key { return }
+            if needKey && !key {   // came in halfway
+                if !asked { failed() }
+                return
+            }
             let (settings, body) = H264.lengths(frame)
             if key && (session == nil || !settings.isEmpty && settings != self.settings) {
                 guard open(settings.isEmpty ? self.settings : settings) else { failed(); return }
             }
             guard let session, let format, let sample = H264.sample(body, format, time) else { failed(); return }
             needKey = false
+            asked = false
             if waiting > 30 { failed(); return }   // too far behind: skip to a full picture
             waiting += 1
             let status = VTDecompressionSessionDecodeFrame(session, sampleBuffer: sample, flags: [._EnableAsynchronousDecompression], infoFlagsOut: nil) { [weak self] status, _, image, _, _ in
@@ -214,6 +224,7 @@ final class VideoDecoder: @unchecked Sendable {
 
     private func failed() {
         needKey = true
+        asked = true
         close()
         onBroken()
     }
@@ -224,13 +235,16 @@ extension H264 {
     // An encoded picture with start codes, the settings in front of a full one.
     static func annexB(_ sample: CMSampleBuffer) -> [UInt8]? {
         guard let block = CMSampleBufferGetDataBuffer(sample), let format = CMSampleBufferGetFormatDescription(sample) else { return nil }
-        var body = [UInt8](repeating: 0, count: CMBlockBufferGetDataLength(block))
-        guard !body.isEmpty, CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: body.count, destination: &body) == noErr else { return nil }
+        var data = [UInt8](repeating: 0, count: CMBlockBufferGetDataLength(block)), body: [UInt8] = []
+        guard !data.isEmpty, CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: data.count, destination: &data) == noErr else { return nil }
+        body.reserveCapacity(data.count)
         var at = 0
-        while at + 4 <= body.count {   // a length is as long as a start code
-            let n = Int(VoiceConnection.readU32(body, at))
-            if n > body.count - at - 4 { return nil }
-            body.replaceSubrange(at..<(at + 4), with: start)
+        while at + 4 < data.count {
+            let n = Int(VoiceConnection.readU32(data, at))
+            if n > data.count - at - 4 { return nil }
+            // Timing notes stay out: they belong to settings that rewriteSps takes away, and a
+            // strict decoder refuses the whole picture then.
+            if n > 0 && data[at + 4] & 0x1F != sei { body += start + data[(at + 4)..<(at + 4 + n)] }
             at += 4 + n
         }
         let notes = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[CFString: Any]]

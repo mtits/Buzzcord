@@ -45,8 +45,8 @@ final class VideoCodecTests: XCTestCase {
         var pictures: [(frame: [UInt8], time: UInt32)] { lock.withLock { list } }
         var said: (sizes: [String], failure: String?) { lock.withLock { (sizes, failure) } }
 
-        func encoder(_ max: Int) -> VideoEncoder {
-            VideoEncoder(max: max, onPicture: { f, t in self.lock.withLock { self.list.append((f, t)) } }, onSize: { w, h in self.lock.withLock { self.sizes.append("\(w)x\(h)") } },
+        func encoder(_ max: Int, soft: Bool = false) -> VideoEncoder {
+            VideoEncoder(max: max, soft: soft, onPicture: { f, t in self.lock.withLock { self.list.append((f, t)) } }, onSize: { w, h in self.lock.withLock { self.sizes.append("\(w)x\(h)") } },
                          onFail: { e in self.lock.withLock { self.failure = e } })
         }
     }
@@ -63,8 +63,13 @@ final class VideoCodecTests: XCTestCase {
     }
 
     // 1280 x 720 through a line that loses every tenth packet.
-    func testCameraThroughABadLine() throws {
-        let tape = Tape(), e = tape.encoder(720)
+    func testCameraThroughABadLine() throws { try throughABadLine(soft: false) }
+
+    // The same when the hardware can't: another encoder with other habits.
+    func testWithoutTheHardware() throws { try throughABadLine(soft: true) }
+
+    private func throughABadLine(soft: Bool) throws {
+        let tape = Tape(), e = tape.encoder(720, soft: soft)
         defer { e.stop() }
         film(e, 1280, 720, 0..<60)
         let sent = tape.pictures
@@ -101,7 +106,7 @@ final class VideoCodecTests: XCTestCase {
         for _ in 0..<10 { now += 0.07; repair() }
         try check(lost > 0 && keys == 0 && arrived.count == sent.count, "\(arrived.count) of \(sent.count) pictures arrived, \(lost) packets lost, \(keys) full pictures asked for")
 
-        let (seen, broken) = decode(arrived)
+        let (seen, broken) = decode(arrived, soft: soft)
         try check(broken == 0 && seen.count == sent.count, "\(seen.count) of \(sent.count) pictures decoded, \(broken) times broken")
         // Which picture it is can't be told from the packets (the encoder may leave some out), so find the closest.
         let last = (40..<60).map { VideoCodecTests.difference(VideoCodecTests.picture(1280, 720, $0), seen[seen.count - 1]) }.min() ?? 255
@@ -111,10 +116,10 @@ final class VideoCodecTests: XCTestCase {
         try check(empty > last + 2, "the comparison can't tell pictures apart: \(empty) and \(last)")
     }
 
-    private func decode(_ pictures: [([UInt8], Bool, UInt32)]) -> ([CVPixelBuffer], Int) {
+    private func decode(_ pictures: [([UInt8], Bool, UInt32)], soft: Bool = false) -> ([CVPixelBuffer], Int) {
         let lock = NSLock()
         nonisolated(unsafe) var seen: [CVPixelBuffer] = [], broken = 0
-        let d = VideoDecoder(onFrame: { p in lock.withLock { seen.append(p) } }, onBroken: { lock.withLock { broken += 1 } })
+        let d = VideoDecoder(soft: soft, onFrame: { p in lock.withLock { seen.append(p) } }, onBroken: { lock.withLock { broken += 1 } })
         for (f, key, time) in pictures { d.add(f, key: key, time: time); usleep(3000) }
         for _ in 0..<100 where lock.withLock({ seen.count < pictures.count && broken == 0 }) { usleep(20_000) }
         return lock.withLock { (seen, broken) }
@@ -184,10 +189,12 @@ final class VideoCodecTests: XCTestCase {
         d.add(H264.start + [0x65, 1, 2, 3], key: true, time: 2)   // no settings
         d.add(H264.start + [0x67, 0x42] + H264.start + [0x68] + H264.start + [0x65, 1, 2, 3], key: true, time: 3)
         usleep(200_000)
-        try check(lock.withLock { seen == 0 && broken == 2 }, "garbage: \(seen) seen, \(broken) broken")
+        d.add(all[1].frame, key: false, time: 4)   // already asked
+        usleep(50_000)
+        try check(lock.withLock { seen == 0 && broken == 3 }, "garbage: \(seen) seen, \(broken) broken")
         for p in all[second...] { d.add(p.frame, key: H264.isKeyframe(p.frame), time: p.time) }
         usleep(400_000)
-        try check(lock.withLock { seen == all.count - second && broken == 2 }, "after a full picture: \(seen) of \(all.count - second) seen, \(broken) broken")
+        try check(lock.withLock { seen == all.count - second && broken == 3 }, "after a full picture: \(seen) of \(all.count - second) seen, \(broken) broken")
     }
 
     // A 1200 x 900 point window on a Retina screen, shown at three quarters to fit the stream.

@@ -4,7 +4,7 @@ import Foundation
 // picture, which bytes stay readable for the voice server, and settings (SPS) other apps won't
 // have to rewrite. Encoding and decoding happen in Call/VideoCodec.swift.
 enum H264 {
-    static let slice: UInt8 = 1, idr: UInt8 = 5, sps: UInt8 = 7, pps: UInt8 = 8
+    static let slice: UInt8 = 1, idr: UInt8 = 5, sei: UInt8 = 6, sps: UInt8 = 7, pps: UInt8 = 8
     static let start: [UInt8] = [0, 0, 0, 1]
 
     // The next start code (00 00 01, or 00 00 00 01) at or after `from`, exactly as libdave looks
