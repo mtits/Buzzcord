@@ -12,6 +12,8 @@ import CryptoKit
 //   --demo --jump [text]       Jump to a Chat (Command+K), with the text typed in
 //   --demo --typing            Alyssa keeps typing, for "typing..." in the buddy list
 //   --demo --groups            the Arrange Groups window
+//   --demo --lists             a pinned server, collapsed groups with unread chats, a game friends
+//                              can't see (made up) and the selected friend's card; saves nothing
 //   --demo --textsize 130      at another text size (90, 100, 115, 130), without saving it
 //   --demo --notice / --login / --about   also show the first-run notice (saves nothing), the
 //                              sign-in window and the About box
@@ -103,6 +105,17 @@ enum Demo {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { QuickSwitchController.demo(app, query: q) }
         }
         if CommandLine.arguments.contains("--groups") { GroupOrderWindowController.show() }
+        if CommandLine.arguments.contains("--lists") {
+            Prefs.d.register(defaults: ["Favorites." + s.tokenKey: ["g" + guild]])   // in memory only
+            a.buddy.collapsed = ["Groups", "Servers", "Offline"]
+            a.buddy.openGuilds = ["fav" + guild]
+            a.buddy.selected = "f" + alyssa
+            GameDetector.demo = true
+            GameDetector.shared.findGames = { [.init(key: "1", name: "Star Courier", appId: nil, start: now)] }
+            GameDetector.shared.scan()
+            s.discordSharesGames = false
+            s.changed()
+        }
         if CommandLine.arguments.contains("--typing") {
             // Alyssa keeps typing to you, so the buddy list shows "typing..." under her name.
             Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in MainActor.assumeIsolated { s.inject("TYPING_START", ["channel_id": dm, "user_id": alyssa]) } }

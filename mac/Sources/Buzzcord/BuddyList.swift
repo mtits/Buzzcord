@@ -3,18 +3,20 @@ import SwiftUI
 
 @MainActor
 final class BuddyListWindowController: AccountWindowController, NSWindowDelegate, ObservableObject {
-    @Published var filter = ""
+    @Published var filter = "" { didSet { if filter != oldValue { selected = nil } } }
     @Published var collapsed: Set<String>
     @Published var openGuilds: Set<String>
     @Published var selected: String?
     @Published var focusSearchTick = 0
+    @Published private(set) var note: String?  // "You and Ben are now friends", in place of the connection state for a while
+    @Published private(set) var keyMoves = 0   // the arrow keys moved the selection: scroll to it
     private var closingForGood = false
 
     init(account: AccountController, index: Int) {
         let key = account.session.tokenKey
-        collapsed = Set(Prefs.strings("Collapsed." + key))
+        collapsed = Set(Prefs.d.stringArray(forKey: "Collapsed." + key) ?? ["Offline"])
         openGuilds = Set(Prefs.strings("OpenGuilds." + key))
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 290, height: 640),
+        let w = BuddyListWindow(contentRect: NSRect(x: 0, y: 0, width: 290, height: 640),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         w.title = "Buzzcord"
         w.minSize = NSSize(width: 230, height: 360)
@@ -23,6 +25,7 @@ final class BuddyListWindowController: AccountWindowController, NSWindowDelegate
         self.account = account
         w.delegate = self
         w.contentView = NSHostingView(rootView: BuddyListView(session: account.session, list: self))
+        w.onKey = { [weak self] key, typing in self?.key(key, typing: typing) ?? false }
         if !w.setFrameUsingName("Buddy." + key) {
             if let vf = NSScreen.main?.visibleFrame {
                 w.setFrame(NSRect(x: vf.maxX - 300 - CGFloat(index) * 300, y: vf.maxY - 680, width: 290, height: min(660, vf.height - 40)), display: false)
@@ -44,8 +47,16 @@ final class BuddyListWindowController: AccountWindowController, NSWindowDelegate
         saveState()
     }
 
-    func toggleGuild(_ gid: String) {
-        if openGuilds.contains(gid) { openGuilds.remove(gid) } else { openGuilds.insert(gid) }
+    // From search results, a server opens in the normal list. Under Favorites it opens on its own ("fav<id>").
+    func toggleGuild(_ row: BuddyRow, _ g: Guild) {
+        if !filter.trimmingCharacters(in: .whitespaces).isEmpty {
+            openGuilds.insert(g.id)
+            collapsed.remove("Servers")
+            filter = ""
+        } else {
+            let key = BuddyRows.openKey(row.id, g.id)
+            if openGuilds.contains(key) { openGuilds.remove(key) } else { openGuilds.insert(key) }
+        }
         saveState()
     }
 
@@ -66,7 +77,71 @@ final class BuddyListWindowController: AccountWindowController, NSWindowDelegate
         focusSearchTick += 1
     }
 
-    func open(_ c: Channel) { account?.openChat(c) }
+    func say(_ text: String) {
+        note = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in if self?.note == text { self?.note = nil } }
+    }
+
+    // MARK: - clicks and keys
+
+    func click(_ row: BuddyRow) {
+        switch row.kind {
+        case .group(let key, _): toggle(key)
+        case .guild(let g, _): toggleGuild(row, g)
+        case .addFriend(let q): addFriendNamed(q)
+        default: selected = row.id
+        }
+    }
+
+    func activate(_ row: BuddyRow) {
+        switch row.kind {
+        case .friend(let id): account?.openChat(userId: id)
+        case .dm(let c), .groupChat(let c), .channel(let c, _, _): account?.openChat(c)
+        case .pending(let id, _): account?.showProfile(id, guildId: nil)
+        case .voice(let c, _, _): if let account { VoiceManager.shared.join(account, c) }
+        case .voiceUser(let id, let c): account?.showProfile(id, guildId: c.guildId)
+        case .category, .note: break
+        default: click(row)
+        }
+    }
+
+    // Up, Down, Page Up, Page Down, Home and End move the selection and Return opens it. From the
+    // search box Down goes into the results and Return opens the first one.
+    private func key(_ code: UInt16, typing: Bool) -> Bool {
+        guard let s = accountSession, s.isReady else { return false }
+        let rows = BuddyRows.build(s, self).filter(\.selectable)
+        let at = rows.firstIndex { $0.id == selected }
+        let to: Int
+        switch code {
+        case 125: to = at.map { $0 + 1 } ?? 0
+        case 126: to = at.map { $0 - 1 } ?? 0
+        case 121: to = (at ?? 0) + 15
+        case 116: to = (at ?? 0) - 15
+        case 115 where !typing: to = 0
+        case 119 where !typing: to = rows.count - 1
+        case 36, 76:
+            guard let row = at.map({ rows[$0] }) ?? (filter.isEmpty ? nil : rows.first) else { return false }
+            activate(row)
+            return true
+        default: return false
+        }
+        guard !rows.isEmpty else { return false }
+        selected = rows[min(max(to, 0), rows.count - 1)].id
+        keyMoves += 1
+        return true
+    }
+}
+
+// Sees the keys that move around the list before the search box does.
+final class BuddyListWindow: NSWindow {
+    var onKey: ((UInt16, Bool) -> Bool)?   // key code, whether a text box has the focus
+
+    override func sendEvent(_ event: NSEvent) {
+        let text = firstResponder as? NSTextView
+        if event.type == .keyDown, text?.hasMarkedText() != true, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+           onKey?(event.keyCode, text != nil) == true { return }
+        super.sendEvent(event)
+    }
 }
 
 // MARK: - rows
@@ -79,8 +154,8 @@ enum RowKind {
     case guild(Guild, Bool)              // open
     case category(String)
     case channel(Channel, Guild?, Bool)  // show guild name
-    case voice(Channel, Guild?)
-    case voiceUser(String)
+    case voice(Channel, Guild?, Bool)    // show guild name
+    case voiceUser(String, Channel)
     case pending(String, Bool)           // user id, incoming
     case note(String)
     case addFriend(String)
@@ -108,17 +183,40 @@ enum BuddyRows {
     }
 
     static func build(_ s: Session, _ list: BuddyListWindowController) -> [BuddyRow] {
+        build(s, filter: list.filter, collapsed: list.collapsed, openGuilds: list.openGuilds)
+    }
+
+    // " - 2 unread" for a group's header, so a collapsed group still shows where the red badge
+    // comes from. Counts the same entries as the badge and the Unread Messages window.
+    static func unreadNote(_ entries: [(channelId: String, count: Int)], _ inGroup: (String) -> Bool) -> String {
+        let n = entries.reduce(0) { $0 + (inGroup($1.channelId) ? $1.count : 0) }
+        return n > 0 ? " - \(n) unread" : ""
+    }
+
+    // Which entry of the open servers a server's row stands for.
+    static func openKey(_ rowId: String, _ guildId: String) -> String { rowId.hasPrefix("fav") ? "fav" + guildId : guildId }
+
+    static func build(_ s: Session, filter: String = "", collapsed: Set<String>, openGuilds: Set<String>) -> [BuddyRow] {
         guard s.isReady, let me = s.me else { return [BuddyRow(id: "wait", kind: .note(s.connectionState == "Online" ? "Signing in..." : s.connectionState))] }
-        let q = list.filter.trimmingCharacters(in: .whitespaces)
+        let q = filter.trimmingCharacters(in: .whitespaces)
         if !q.isEmpty { return search(s, q, me.id) }
 
         var rows: [BuddyRow] = []
         func group(_ key: String, _ title: String, _ children: () -> Void) {
             rows.append(BuddyRow(id: "h" + key, kind: .group(key, title)))
-            if !list.collapsed.contains(key) { children() }
+            if !collapsed.contains(key) { children() }
         }
         let byName: (String, String) -> Bool = { s.name($0).localizedCaseInsensitiveCompare(s.name($1)) == .orderedAscending }
 
+        // A server's row and, when it's open, its channels. keys: "fav" under Favorites, where it opens on its own.
+        func server(_ g: Guild, _ keys: String) {
+            let id = keys + "g" + g.id
+            let open = openGuilds.contains(openKey(id, g.id))
+            rows.append(BuddyRow(id: id, kind: .guild(g, open)))
+            if open { serverChannels(s, g, me.id, keys, &rows) }
+        }
+
+        let unread = s.unreadEntries
         var sections: [String: () -> Void] = [:]
 
         let incoming = s.relationships(ofType: 3).sorted(by: byName)
@@ -131,15 +229,19 @@ enum BuddyRows {
             }
         }
 
-        let pinned = Favorites.pinned(s).compactMap { s.findChannel($0) }
+        let pins = Favorites.pinned(s)
+        let pinned = pins.compactMap { s.findChannel($0) }
+        let pinnedServers = pins.compactMap { Favorites.pinnedServer(s, $0) }
         sections["Favorites"] = {
-            if pinned.isEmpty { return }
-            group("Favorites", "Favorites (\(pinned.count))") {
+            if pinned.isEmpty && pinnedServers.isEmpty { return }
+            let note = unreadNote(unread) { id in pinned.contains { $0.id == id } || pinnedServers.contains { $0.channels[id] != nil } }
+            group("Favorites", "Favorites (\(pinned.count + pinnedServers.count))" + note) {
                 for c in pinned {
                     if c.isDm { rows.append(BuddyRow(id: "fav" + c.id, kind: .dm(c))) }
                     else if c.isGroup { rows.append(BuddyRow(id: "fav" + c.id, kind: .groupChat(c))) }
                     else { rows.append(BuddyRow(id: "fav" + c.id, kind: .channel(c, s.guild(of: c), true))) }
                 }
+                for g in pinnedServers { server(g, "fav") }
             }
         }
 
@@ -175,49 +277,48 @@ enum BuddyRows {
         }
         sections["Groups"] = {
             if groups.isEmpty { return }
-            let unread = groups.filter { s.isUnread($0) }.count
-            group("Groups", "Group chats (\(groups.count))" + (unread > 0 ? " - \(unread) new" : "")) {
+            group("Groups", "Group chats (\(groups.count))" + unreadNote(unread) { id in groups.contains { $0.id == id } }) {
                 for c in groups { rows.append(BuddyRow(id: "c" + c.id, kind: .groupChat(c))) }
             }
         }
 
         sections["Servers"] = {
-            group("Servers", "Servers (\(s.guildOrder.count))") {
-                for gid in s.guildOrder {
-                    guard let g = s.guilds[gid] else { continue }
-                    let open = list.openGuilds.contains(gid)
-                    rows.append(BuddyRow(id: "g" + gid, kind: .guild(g, open)))
-                    if !open { continue }
-                    let cats = g.channels.values.filter(\.isCategory).reduce(into: [String: Channel]()) { $0[$1.id] = $1 }
-                    let visible = g.channels.values.filter { ($0.isText || $0.isVoice) && g.canView($0, me: me.id) }.sorted { a, b in
-                        let pa = a.parentId.flatMap { cats[$0]?.position } ?? -1
-                        let pb = b.parentId.flatMap { cats[$0]?.position } ?? -1
-                        if pa != pb { return pa < pb }
-                        if a.parentId != b.parentId { return (a.parentId ?? "") < (b.parentId ?? "") }
-                        if a.isVoice != b.isVoice { return !a.isVoice }
-                        return a.position != b.position ? a.position < b.position : Snowflake.compare(a.id, b.id) < 0
-                    }
-                    var lastParent: String? = "\0"
-                    for c in visible {
-                        if c.parentId != lastParent, let pid = c.parentId, let cat = cats[pid] {
-                            rows.append(BuddyRow(id: "cat" + pid, kind: .category((cat.name ?? "").uppercased()), indent: 14))
-                        }
-                        lastParent = c.parentId
-                        if c.isVoice {
-                            rows.append(BuddyRow(id: "v" + c.id, kind: .voice(c, g), indent: 14))
-                            for uid in s.voiceMembers(c.id).sorted(by: byName) {
-                                rows.append(BuddyRow(id: "vu" + c.id + uid, kind: .voiceUser(uid), indent: 30))
-                            }
-                        } else {
-                            rows.append(BuddyRow(id: "c" + c.id, kind: .channel(c, g, false), indent: 14))
-                        }
-                    }
-                }
+            group("Servers", "Servers (\(s.guildOrder.count))" + unreadNote(unread) { s.privateChannels[$0] == nil }) {
+                for gid in s.guildOrder { if let g = s.guilds[gid] { server(g, "") } }
             }
         }
 
         for key in GroupOrder.current { sections[key]?() }
         return rows
+    }
+
+    private static func serverChannels(_ s: Session, _ g: Guild, _ me: String, _ keys: String, _ rows: inout [BuddyRow]) {
+        let cats = g.channels.values.filter(\.isCategory).reduce(into: [String: Channel]()) { $0[$1.id] = $1 }
+        let visible = g.channels.values.filter { ($0.isText || $0.isVoice) && g.canView($0, me: me) }.sorted { a, b in
+            let pa = a.parentId.flatMap { cats[$0]?.position } ?? -1
+            let pb = b.parentId.flatMap { cats[$0]?.position } ?? -1
+            if pa != pb { return pa < pb }
+            if a.parentId != b.parentId { return (a.parentId ?? "") < (b.parentId ?? "") }
+            if a.isVoice != b.isVoice { return !a.isVoice }
+            return a.position != b.position ? a.position < b.position : Snowflake.compare(a.id, b.id) < 0
+        }
+        var lastParent: String? = "\0"
+        for c in visible {
+            if c.parentId != lastParent, let pid = c.parentId, let cat = cats[pid] {
+                rows.append(BuddyRow(id: keys + "cat" + pid, kind: .category((cat.name ?? "").uppercased()), indent: 14))
+            }
+            lastParent = c.parentId
+            if c.isVoice { voiceChannel(s, c, g, false, keys, 14, &rows) }
+            else { rows.append(BuddyRow(id: keys + "c" + c.id, kind: .channel(c, g, false), indent: 14)) }
+        }
+    }
+
+    // A voice channel, then the people in it.
+    private static func voiceChannel(_ s: Session, _ c: Channel, _ g: Guild, _ showGuild: Bool, _ keys: String, _ indent: CGFloat, _ rows: inout [BuddyRow]) {
+        rows.append(BuddyRow(id: keys + "v" + c.id, kind: .voice(c, g, showGuild), indent: indent))
+        for uid in s.voiceMembers(c.id).sorted(by: { s.name($0).localizedCaseInsensitiveCompare(s.name($1)) == .orderedAscending }) {
+            rows.append(BuddyRow(id: keys + "vu" + c.id + "/" + uid, kind: .voiceUser(uid, c), indent: indent + 16))
+        }
     }
 
     // Everything whose name contains the search text, flat: friends, chats, servers, channels.
@@ -240,10 +341,12 @@ enum BuddyRows {
             body.append(BuddyRow(id: "f" + id, kind: rel == 3 || rel == 4 ? .pending(id, rel == 3) : .friend(id)))
         }
         for c in s.privateChannels.values where c.isGroup && hit(s.title(c)) { body.append(BuddyRow(id: "c" + c.id, kind: .groupChat(c))) }
-        for gid in s.guildOrder {
-            guard let g = s.guilds[gid] else { continue }
-            for c in g.channels.values where c.isText && hit(c.name) && g.canView(c, me: me) {
-                body.append(BuddyRow(id: "c" + c.id, kind: .channel(c, g, true)))
+        let servers = s.guildOrder.compactMap { s.guilds[$0] }
+        body += servers.filter { hit($0.name) }.map { BuddyRow(id: "g" + $0.id, kind: .guild($0, false)) }
+        for g in servers {
+            for c in g.channels.values where hit(c.name) && g.canView(c, me: me) {
+                if c.isText { body.append(BuddyRow(id: "c" + c.id, kind: .channel(c, g, true))) }
+                else if c.isVoice { voiceChannel(s, c, g, true, "", 0, &body) }
             }
         }
         rows.append(BuddyRow(id: "hSearch", kind: .note("\(body.count) result\(body.count == 1 ? "" : "s") for \"\(q)\"")))
@@ -261,6 +364,9 @@ struct BuddyListView: View {
     @FocusState private var searchFocused: Bool
 
     var body: some View {
+        let _ = session.revision
+        let rows = BuddyRows.build(session, list)
+        let selected = rows.first { $0.id == list.selected }
         VStack(spacing: 0) {
             BuddyHeader(session: session, account: list.account)
             TextField("Search friends, chats, servers...", text: $list.filter)
@@ -270,19 +376,24 @@ struct BuddyListView: View {
                 .onChange(of: list.focusSearchTick) { searchFocused = true }
                 .onExitCommand { list.filter = "" }
             Divider()
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    let _ = session.revision
-                    ForEach(BuddyRows.build(session, list)) { row in
-                        RowView(row: row, session: session, list: list)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(rows) { row in RowView(row: row, session: session, list: list) }
                     }
                 }
+                .onChange(of: list.keyMoves) { if let id = list.selected { proxy.scrollTo(id) } }
             }
             .background(Theme.window)
+            if let id = selected?.person, let act = session.presence(id).mainActivity {
+                ActivityCard(activity: act).padding(6).background(Theme.panel)
+            }
             VoiceBarHost(session: session)
             Divider()
-            HStack(spacing: 14) {
+            HStack(spacing: 12) {
                 Button { list.addFriend(nil) } label: { Label("Add a Friend", systemImage: "person.badge.plus") }
+                Button("Send IM") { if let selected { list.activate(selected) } }.disabled(selected == nil)
+                    .help("Message the selected friend or chat")
                 if let alerts = list.account?.alerts { MentionsButton(alerts: alerts) { list.showAlerts(nil) } }
                 Spacer()
             }
@@ -291,13 +402,20 @@ struct BuddyListView: View {
             .padding(.horizontal, 10).padding(.vertical, 6)
             .background(Theme.panel)
             HStack(spacing: 6) {
-                Text(session.connectionState).font(.system(size: ts(11))).foregroundStyle(Theme.sub)
+                Text(list.note ?? session.connectionState).font(.system(size: ts(11))).foregroundStyle(Theme.sub).lineLimit(1)
                 Spacer()
-                let _ = session.revision
                 if let until = Notifier.pausedUntil() {
                     Image(systemName: "bell.slash.fill").font(.system(size: ts(9))).foregroundStyle(Theme.sub)
                     Text(Notifier.pauseLabel(until)).font(.system(size: ts(11))).foregroundStyle(Theme.sub).lineLimit(1)
                     Button("Resume") { Notifier.shared.pause(until: nil) }.buttonStyle(.link).font(.system(size: ts(11)))
+                }
+                let unread = session.badgeCount
+                if unread > 0 {
+                    Button { list.account?.app?.showUnread(nil) } label: {
+                        Text("\(unread) unread").font(.system(size: ts(11), weight: .bold)).foregroundStyle(Theme.unread).underline()
+                    }
+                    .buttonStyle(.plain).fixedSize()
+                    .help("Show what the red badge on the menu bar and Dock icons is about (Shift-Cmd-U)")
                 }
             }
             .padding(.horizontal, 10).padding(.bottom, 5)
@@ -349,25 +467,48 @@ struct BuddyHeader: View {
                 .buttonStyle(.plain)
                 .font(.system(size: ts(11)))
                 let _ = (games.running, rich.entries)
-                ForEach(Playing.items) { g in playing(g) }
+                if session.gameHiddenByDiscord { hiddenGame } else { ForEach(Playing.items) { g in playing(g) } }
             }
             Spacer(minLength: 0)
         }
         .padding(10)
         .background(Theme.header)
+        // friendsMissGame only turns true 15 s after a push; look again then.
+        .task(id: session.lastPresencePush) {
+            try? await Task.sleep(for: .seconds(16))
+            if !Task.isCancelled && session.friendsMissGame { session.changed() }
+        }
     }
 }
 
 extension BuddyHeader {
     // What this account tells friends it's playing, with the game's options.
-    private func playing(_ g: Playing.Item) -> some View {
-        Menu {
-            if let id = g.appId {
-                GameBoard.addMenu(session, appId: id, name: g.name) { showError($0, title: g.name) }
+    @ViewBuilder private func gameMenu(_ g: Playing.Item) -> some View {
+        if let id = g.appId {
+            GameBoard.addMenu(session, appId: id, name: g.name) { showError($0, title: g.name) }
+        }
+        Button("Don't Share \(g.name)") { GameDetector.hide(g.name) }
+        Button(session.sharesGames ? "Stop Sharing Games on This Account" : "Share Games on This Account") { session.sharesGames.toggle() }
+    }
+
+    // Click for why friends can't see it; the usual menu is on right-click.
+    private var hiddenGame: some View {
+        ForEach(Playing.items) { g in
+            Button { session.explainHiddenGame() } label: {
+                Text("Playing \(g.name) (friends can't see it)").underline().foregroundStyle(Theme.hiddenGame).lineLimit(1)
             }
-            Button("Don't Share \(g.name)") { GameDetector.hide(g.name) }
-            Button(session.sharesGames ? "Stop Sharing Games on This Account" : "Share Games on This Account") { session.sharesGames.toggle() }
-        } label: {
+            .buttonStyle(.plain)
+            .font(.system(size: ts(11)))
+            .help("Friends can't see \(g.name). Click to find out why.")
+            .contextMenu {
+                Button("Why Can't Friends See It?") { session.explainHiddenGame() }
+                gameMenu(g)
+            }
+        }
+    }
+
+    private func playing(_ g: Playing.Item) -> some View {
+        Menu { gameMenu(g) } label: {
             Text((session.sharesGames ? "Playing " : "Playing (not shared) ") + g.name)
                 .foregroundStyle(session.sharesGames ? Theme.activity : Theme.sub).lineLimit(1)
                 .help([g.activity.str("details"), g.activity.str("state")].compactMap { $0 }.joined(separator: "\n"))
@@ -395,6 +536,23 @@ struct RowClicks: ViewModifier {
 }
 
 extension BuddyRow {
+    // What the arrow keys stop at.
+    var selectable: Bool {
+        switch kind {
+        case .group, .category, .note: return false
+        default: return true
+        }
+    }
+
+    // The person whose activity shows under the list while this row is selected.
+    var person: String? {
+        switch kind {
+        case .friend(let id): return id
+        case .dm(let c): return c.recipientIds.first
+        default: return nil
+        }
+    }
+
     // Rows whose own buttons must get their clicks.
     var hasButtons: Bool { if case .pending = kind { return true } else { return false } }
 }
@@ -410,50 +568,56 @@ struct RowView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(list.selected == row.id ? Theme.selected : Color.clear)
             .contentShape(Rectangle())
-            .modifier(RowClicks(enabled: !row.hasButtons, single: tap, double: activate))
+            .modifier(RowClicks(enabled: !row.hasButtons, single: { list.click(row) }, double: { list.activate(row) }))
             .contextMenu { menu }
     }
 
     private var account: AccountController? { list.account }
 
-    // Friend request buttons: logged, and a failure says why instead of doing nothing.
     static func closeDm(_ session: Session, _ c: Channel) {
         Log.write("recent: close \(c.id)")
         Task { @MainActor in
             do { try await session.closeDm(c) } catch {
                 Log.write("recent: close \(c.id) failed: \(error.localizedDescription)")
-                showError("Couldn't remove \(session.title(c)) from Recent chats: \(error.localizedDescription)")
+                showError("Couldn't remove \(session.title(c)) from Recent chats.\n\n\(Blocking.reason(error))")
             }
         }
     }
 
-    static func friendAction(_ session: Session, _ what: String, _ id: String, _ op: @escaping () async throws -> Void) {
-        Log.write("friend: \(what) \(id)")
+    // Accept, Ignore and Cancel on a friend request: the last two ask first, and a failure says why.
+    enum FriendAction: String { case accept, ignore, cancel }
+
+    private func friendAction(_ what: FriendAction, _ id: String) {
+        let session = session, list = list, name = session.name(id)
+        switch what {
+        case .accept: break
+        case .ignore: guard confirm("Ignore \(name)'s friend request?", ok: "Ignore") else { return }
+        case .cancel: guard confirm("Cancel your friend request to \(name)?", ok: "Cancel Request", cancel: "Keep It") else { return }
+        }
+        Log.write("friend: \(what.rawValue) \(id)")
         Task { @MainActor in
-            do { try await op() } catch {
-                Log.write("friend: \(what) \(id) failed: \(error.localizedDescription)")
-                showError("Couldn't \(what) the friend request from \(session.name(id)): \(error.localizedDescription)")
+            do {
+                if what == .accept { try await session.addOrAcceptFriend(id, location: "Friends") }
+                else { try await session.removeRelationship(id, location: "Friends") }
+                switch what {
+                case .accept: list.say("You and \(name) are now friends")
+                case .ignore: list.say("Ignored \(name)'s friend request")
+                case .cancel: list.say("Cancelled your friend request to \(name)")
+                }
+            } catch {
+                Log.write("friend: \(what.rawValue) \(id) failed: \(error.localizedDescription)")
+                showError(RowView.friendActionError(what, name, error))
             }
         }
     }
 
-    private func tap() {
-        switch row.kind {
-        case .group(let key, _): list.toggle(key)
-        case .guild(let g, _): list.toggleGuild(g.id)
-        default: list.selected = row.id
+    static func friendActionError(_ what: FriendAction, _ name: String, _ error: Error) -> String {
+        let did = switch what {
+        case .accept: "accept \(name)'s friend request"
+        case .ignore: "ignore \(name)'s friend request"
+        case .cancel: "cancel your friend request to \(name)"
         }
-    }
-
-    private func activate() {
-        switch row.kind {
-        case .friend(let id), .pending(let id, _): account?.openChat(userId: id)
-        case .dm(let c), .groupChat(let c), .channel(let c, _, _): account?.openChat(c)
-        case .voice(let c, _): if let account { VoiceManager.shared.join(account, c) }
-        case .voiceUser(let id): account?.showProfile(id, guildId: nil)
-        case .addFriend(let q): list.addFriendNamed(q)
-        default: tap()
-        }
+        return "Couldn't \(did).\n\n\(Blocking.reason(error))"
     }
 
     @ViewBuilder private var menu: some View {
@@ -461,21 +625,27 @@ struct RowView: View {
         case .friend(let id):
             Button("Send Instant Message") { account?.openChat(userId: id) }
             Button("View Profile") { account?.showProfile(id, guildId: nil) }
-            if let c = dmChannel(id) { pinButton(c) }
+            copyUsername(id)
+            if let c = dmChannel(id) {
+                pinButton(c)
+                Button("Mark as Read") { session.markRead(c) }
+                Button("Open Saved Files") { AutoSaver.reveal(AutoSaver.folder(session, c)) }
+            }
             Button(SignInWatch.isOn(session, id) ? "Stop Telling Me When They Sign In" : "Tell Me When They Sign In") {
                 SignInWatch.set(session, id, !SignInWatch.isOn(session, id))
             }
             Divider()
-            Button("Remove Friend...") {
-                guard confirm("Remove \(session.name(id)) from your friends?", ok: "Remove") else { return }
-                Task { try? await session.removeRelationship(id, location: "Friends") }
-            }
+            Button("Remove Friend...") { removeFriend(id) }
             Button("Block...") { Blocking.block(session, id, location: "Friends") }
         case .dm(let c):
             Button("Send Instant Message") { account?.openChat(c) }
-            if let id = c.recipientIds.first { Button("View Profile") { account?.showProfile(id, guildId: nil) } }
+            if let id = c.recipientIds.first {
+                Button("View Profile") { account?.showProfile(id, guildId: nil) }
+                copyUsername(id)
+            }
             pinButton(c)
             Button("Mark as Read") { session.markRead(c) }
+            Button("Open Saved Files") { AutoSaver.reveal(AutoSaver.folder(session, c)) }
             // Only in Recent chats (Favorites rows start with "fav"), and not while it's pinned:
             // closing the chat would take it out of Favorites too.
             if row.id.hasPrefix("c") && !Favorites.isPinned(session, c.id) {
@@ -483,6 +653,7 @@ struct RowView: View {
             }
             if let id = c.recipientIds.first, !session.isBlocked(id), id != session.me?.id {
                 Divider()
+                if session.relationships[id] == 1 { Button("Remove Friend...") { removeFriend(id) } }
                 Button("Block...") { Blocking.block(session, id, location: "DM Channel") }
             }
         case .groupChat(let c), .channel(let c, _, _):
@@ -492,19 +663,29 @@ struct RowView: View {
                 Favorites.setFollowed(session, c.id, !Favorites.isFollowed(session, c.id))
             }
             Button("Mark as Read") { session.markRead(c) }
+            if c.isGroup { Button("Open Saved Files") { AutoSaver.reveal(AutoSaver.folder(session, c)) } }
         case .guild(let g, _):
-            Button("Mark Server as Read") { for c in g.channels.values where session.isUnread(c) { session.markRead(c) } }
+            let pinned = Favorites.isServerPinned(session, g.id)
+            Button(pinned ? "Unpin Server from Favorites" : "Pin Server to Favorites") { Favorites.setServerPinned(session, g.id, !pinned) }
+            Button("Mark Server as Read") { for c in g.channels.values where c.isText { session.markRead(c) } }
         case .pending(let id, let incoming):
-            if incoming { Button("Accept") { RowView.friendAction(session, "accept", id) { try await session.addOrAcceptFriend(id, location: "Friends") } } }
-            Button(incoming ? "Ignore" : "Cancel Request") { RowView.friendAction(session, incoming ? "ignore" : "cancel", id) { try await session.removeRelationship(id, location: "Friends") } }
+            if incoming { Button("Accept") { friendAction(.accept, id) } }
+            Button(incoming ? "Ignore" : "Cancel Request") { friendAction(incoming ? .ignore : .cancel, id) }
             Button("View Profile") { account?.showProfile(id, guildId: nil) }
+            Button("Send Instant Message") { account?.openChat(userId: id) }
             Divider()
             Button("Block...") { Blocking.block(session, id, location: "Friends") }
-        case .voiceUser(let id):
-            Button("View Profile") { account?.showProfile(id, guildId: nil) }
-        case .voice(let c, _):
+        case .voiceUser(let id, let c):
+            Button("View Profile") { account?.showProfile(id, guildId: c.guildId) }
+            if let call = VoiceManager.shared.current, VoiceManager.shared.isIn(session, c.id), id != session.me?.id {
+                Menu("Volume: \(call.volume(id))%") {
+                    ForEach([0, 25, 50, 75, 100, 150, 200], id: \.self) { v in Button("\(v)%") { call.setVolume(id, v) } }
+                }
+            }
+        case .voice(let c, _, _):
             if VoiceManager.shared.isIn(session, c.id) { Button("Leave Voice Channel") { VoiceManager.shared.leave() } }
             else { Button("Join Voice Channel") { if let account { VoiceManager.shared.join(account, c) } } }
+            Button("Voice Settings...") { VoiceSettingsWindowController.show() }
         default:
             EmptyView()
         }
@@ -512,6 +693,23 @@ struct RowView: View {
 
     private func dmChannel(_ uid: String) -> Channel? {
         session.privateChannels.values.first { $0.isDm && $0.recipientIds == [uid] }
+    }
+
+    private func removeFriend(_ id: String) {
+        guard confirm("Remove \(session.name(id)) from your friends?", ok: "Remove") else { return }
+        Task {
+            do { try await session.removeRelationship(id, location: "Friends") }
+            catch { showError(Blocking.reason(error)) }
+        }
+    }
+
+    @ViewBuilder private func copyUsername(_ id: String) -> some View {
+        if let name = session.user(id).username {
+            Button("Copy Username (\(name))") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(name, forType: .string)
+            }
+        }
     }
 
     @ViewBuilder private func pinButton(_ c: Channel) -> some View {
@@ -574,20 +772,18 @@ struct RowView: View {
             }
             .font(.system(size: ts(12)))
             .padding(.horizontal, 8).padding(.vertical, 2)
-        case .voice(let c, _):
+        case .voice(let c, let g, let showGuild):
+            let here = VoiceManager.shared.isIn(session, c.id)
             HStack(spacing: 4) {
-                Image(systemName: "speaker.wave.2.fill").font(.system(size: ts(10)))
-                    .foregroundStyle(VoiceManager.shared.isIn(session, c.id) ? Theme.activity : Theme.sub)
-                Text(c.name ?? "").font(.system(size: ts(12))).lineLimit(1)
+                Image(systemName: "speaker.wave.2.fill").font(.system(size: ts(10))).foregroundStyle(here ? Theme.activity : Theme.sub)
+                Text(c.name ?? "").font(.system(size: ts(12), weight: here ? .bold : .regular)).foregroundStyle(here ? Theme.activity : Color.primary).lineLimit(1)
+                if showGuild, let g { Text("- " + g.name).font(.system(size: ts(11))).foregroundStyle(Theme.sub).lineLimit(1) }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 8).padding(.vertical, 2)
-        case .voiceUser(let id):
-            HStack(spacing: 5) {
-                RemoteImage(url: session.user(id).avatarUrl(64), corner: 8).frame(width: 16, height: 16)
-                Text(session.name(id)).font(.system(size: ts(11))).lineLimit(1)
-            }
-            .padding(.horizontal, 8).padding(.vertical, 1)
+        case .voiceUser(let id, let c):
+            if let call = VoiceManager.shared.current, VoiceManager.shared.isIn(session, c.id) { TalkingVoiceUser(session: session, id: id, call: call) }
+            else { VoiceUserLabel(session: session, id: id, talking: false) }
         case .pending(let id, let incoming):
             HStack(spacing: 6) {
                 // Clicks on the picture and name select / open the chat; the buttons get their own.
@@ -600,12 +796,12 @@ struct RowView: View {
                     Spacer(minLength: 0)
                 }
                 .contentShape(Rectangle())
-                .modifier(RowClicks(enabled: true, single: tap, double: activate))
+                .modifier(RowClicks(enabled: true, single: { list.click(row) }, double: { list.activate(row) }))
                 if incoming {
-                    Button("Accept") { RowView.friendAction(session, "accept", id) { try await session.addOrAcceptFriend(id, location: "Friends") } }
-                    Button("Ignore") { RowView.friendAction(session, "ignore", id) { try await session.removeRelationship(id, location: "Friends") } }
+                    Button("Accept") { friendAction(.accept, id) }
+                    Button("Ignore") { friendAction(.ignore, id) }
                 } else {
-                    Button("Cancel") { RowView.friendAction(session, "cancel", id) { try await session.removeRelationship(id, location: "Friends") } }
+                    Button("Cancel") { friendAction(.cancel, id) }
                 }
             }
             .controlSize(.small)
@@ -652,6 +848,37 @@ struct RowView: View {
                 .background(Capsule().fill(Color.red))
         }
     }
+}
+
+// Someone in a voice channel: a green ring while they talk (in your own call), and whether
+// they're deafened, muted or live.
+struct VoiceUserLabel: View {
+    let session: Session
+    let id: String
+    let talking: Bool
+
+    static func flag(_ v: VoiceState?) -> String? {
+        guard let v else { return nil }
+        return v.selfDeaf || v.deaf ? "(deafened)" : v.selfMute || v.mute ? "(muted)" : v.selfStream ? "(live)" : nil
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            RemoteImage(url: session.user(id).avatarUrl(64), corner: 8).frame(width: 16, height: 16)
+                .overlay(Circle().stroke(talking ? Color.green : Color.clear, lineWidth: 2))
+            Text(session.name(id)).font(.system(size: ts(11), weight: talking ? .bold : .regular)).lineLimit(1)
+            if let flag = VoiceUserLabel.flag(session.voiceStates[id]) { Text(flag).font(.system(size: ts(10))).foregroundStyle(Theme.sub) }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 1)
+    }
+}
+
+private struct TalkingVoiceUser: View {
+    let session: Session
+    let id: String
+    @ObservedObject var call: VoiceCall
+
+    var body: some View { VoiceUserLabel(session: session, id: id, talking: call.isSpeaking(id)) }
 }
 
 struct MentionsButton: View {
