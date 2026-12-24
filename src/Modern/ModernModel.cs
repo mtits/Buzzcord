@@ -303,9 +303,15 @@ namespace Buzzcord
         {
             int sw, sh;
             MessageHtml.Fit(w, h, maxW, maxH, out sw, out sh);
-            string src = proxy ?? full;
-            if (still && w > 0) src = MessageHtml.WithQuery(src, "format=webp&width=" + Math.Min(w, sw * 2) + "&height=" + Math.Min(h, sh * 2));
-            return Json.O("url", full, "src", src, "w", sw, "h", sh);
+            string src = proxy ?? full, big = src;
+            if (still && w > 0)
+            {
+                // For the viewer. Discord cuts a picture to the size asked for, so ask in its own proportions.
+                double shrink = Math.Min(1, 2048.0 / Math.Max(w, h));
+                big = MessageHtml.WithQuery(src, "format=webp&width=" + Math.Max(1, (long)Math.Round(w * shrink)) + "&height=" + Math.Max(1, (long)Math.Round(h * shrink)));
+                src = MessageHtml.WithQuery(src, "format=webp&width=" + Math.Min(w, sw * 2) + "&height=" + Math.Min(h, sh * 2));
+            }
+            return Json.O("url", full, "src", src, "big", big, "w", sw, "h", sh);
         }
 
         static JObj Attachment(JObj a)

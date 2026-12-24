@@ -200,7 +200,7 @@ function viewMedia(v, f, from) {
   const show = () => {
     const { x, m } = items[at]; prev.style.visibility = items[at - 1] ? '' : 'hidden'; next.style.visibility = items[at + 1] ? '' : 'hidden';
     fill(head, h('span', null, m.name + ', ' + dateText(timeOf(m.id)) + ' at ' + time(timeOf(m.id))), h('span.grow'), iconBtn('save', 'Open in your browser to save it', () => host('openUrl', x.url)), iconBtn('close', 'Close', () => l.close()));
-    fill(stage, x.kind === 'video' ? h('video', { src: x.url, controls: true, autoplay: true }) : h('img', { src: x.src.replace(/([?&])width=\d+&height=\d+/, '$1width=2048&height=2048'), alt: x.name || '', onerror: e => { e.target.onerror = null; e.target.src = x.src; } }));
+    fill(stage, x.kind === 'video' ? h('video', { src: x.url, controls: true, autoplay: true }) : h('img', { src: x.big || x.src, alt: x.name || '', onerror: e => { e.target.onerror = null; e.target.src = x.src; } }));
   };
   show();
 }
