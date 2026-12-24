@@ -388,6 +388,12 @@ final class DaveSession: @unchecked Sendable {
         }
     }
 
+    // An H.264 picture from us. nil when it can't be encrypted yet: a camera never goes out
+    // readable in a call that is meant to be encrypted.
+    func encryptVideo(_ frame: [UInt8]) -> [UInt8]? {
+        locked { _protocolVersion == 0 ? frame : encryptor?.encryptVideo(frame) }
+    }
+
     // A frame from someone else; nil if it can't be trusted.
     func decrypt(_ frame: [UInt8], from userId: UInt64) -> [UInt8]? {
         locked {
@@ -430,11 +436,12 @@ final class HashRatchet {
     func erase(_ generation: UInt32) { keys.removeValue(forKey: generation) }
 }
 
-// The DAVE frame trailer: 8-byte tag, ULEB128 nonce, unencrypted ranges (none for Opus),
-// a size byte and the 0xFAFA marker.
+// The DAVE frame trailer: 8-byte tag, ULEB128 nonce, unencrypted ranges (offset and size; none
+// for Opus, the parts packetizers read for video), a size byte and the 0xFAFA marker.
 struct DaveFrame {
-    var ciphertextLength: Int
+    var ciphertextLength: Int   // everything before the tag
     var nonce: UInt32
+    var clear: [Range<Int>] = []
 
     static func parse(_ f: [UInt8]) -> DaveFrame? {
         let n = f.count
@@ -444,18 +451,55 @@ struct DaveFrame {
         let tagAt = n - supplemental
         var pos = tagAt + 8
         let end = n - 3
-        var nonce: UInt64 = 0
-        var shift: UInt64 = 0
-        while true {
-            if pos >= end || shift > 28 { return nil }
-            let b = f[pos]
-            pos += 1
-            nonce |= UInt64(b & 0x7F) << shift
-            shift += 7
-            if b & 0x80 == 0 { break }
+        func readLeb() -> UInt32? {
+            var v: UInt64 = 0
+            for shift in stride(from: 0 as UInt64, through: 28, by: 7) {
+                if pos >= end { return nil }
+                let b = f[pos]
+                pos += 1
+                v |= UInt64(b & 0x7F) << shift
+                if b & 0x80 == 0 { return UInt32(exactly: v) }
+            }
+            return nil
         }
-        if pos != end || nonce > UInt64(UInt32.max) { return nil }   // unencrypted ranges aren't used for audio
-        return DaveFrame(ciphertextLength: tagAt, nonce: UInt32(nonce))
+        guard let nonce = readLeb() else { return nil }
+        var frame = DaveFrame(ciphertextLength: tagAt, nonce: nonce)
+        while pos < end {
+            guard let offset = readLeb().map({ Int($0) }), let size = readLeb().map({ Int($0) }),
+                  offset >= frame.clear.last?.upperBound ?? 0, offset + size <= tagAt else { return nil }
+            frame.clear.append(offset..<(offset + size))
+        }
+        return frame
+    }
+
+    // A frame's readable and its encrypted bytes, apart.
+    static func split(_ frame: ArraySlice<UInt8>, _ clear: [Range<Int>]) -> (readable: [UInt8], hidden: [UInt8]) {
+        var readable: [UInt8] = [], hidden: [UInt8] = []
+        hidden.reserveCapacity(frame.count)
+        var at = 0
+        for c in clear {
+            hidden += frame[at..<c.lowerBound]
+            readable += frame[c]
+            at = c.upperBound
+        }
+        hidden += frame[at...]
+        return (readable, hidden)
+    }
+
+    // And back together.
+    static func join(_ readable: [UInt8], _ hidden: ArraySlice<UInt8>, _ clear: [Range<Int>]) -> [UInt8] {
+        var frame: [UInt8] = []
+        frame.reserveCapacity(readable.count + hidden.count + 64)
+        var r = 0, h = hidden.startIndex
+        for c in clear {
+            let gap = c.lowerBound - frame.count
+            frame += hidden[h..<(h + gap)]
+            h += gap
+            frame += readable[r..<(r + c.count)]
+            r += c.count
+        }
+        frame += hidden[h...]
+        return frame
     }
 
     static func leb128(_ v: UInt32) -> [UInt8] {
@@ -487,17 +531,63 @@ final class FrameEncryptor {
 
     init(_ ratchet: HashRatchet) { self.ratchet = ratchet }
 
-    func encrypt(_ frame: [UInt8]) -> [UInt8] {
+    private func next() -> AesGcm {
         nonce &+= 1
         let gen = DaveFrame.wrappedGeneration(generation, nonce >> 24)
-        if gen != generation || cipher == nil {
-            generation = gen
-            // The ratchet only ever hands out 16-byte keys, and never erases ours.
-            cipher = try! AesGcm(key: ratchet.get(generation)!)
-        }
-        let sealed = cipher!.seal(nonce: DaveFrame.fullNonce(nonce), plaintext: frame, aad: nil, tagLength: 8)
+        if let cipher, gen == generation { return cipher }
+        generation = gen
+        // The ratchet only ever hands out 16-byte keys, and never erases ours.
+        let fresh = try! AesGcm(key: ratchet.get(generation)!)
+        cipher = fresh
+        return fresh
+    }
+
+    func encrypt(_ frame: [UInt8]) -> [UInt8] {
+        let sealed = next().seal(nonce: DaveFrame.fullNonce(nonce), plaintext: frame, aad: nil, tagLength: 8)
         let leb = DaveFrame.leb128(nonce)
         return TlsWriter().raw(sealed).raw(leb).u8(8 + leb.count + 3).u8(0xFA).u8(0xFA).toArray()
+    }
+
+    // Same keys and nonces as audio. The encrypted bytes mustn't look like the start of a new
+    // part, or the packets would be cut in the wrong place; then the next nonce gets a try.
+    func encryptVideo(_ frame: [UInt8]) -> [UInt8]? {
+        var clear: [Range<Int>] = []
+        var whole: [UInt8] = []
+        whole.reserveCapacity(frame.count + 16)
+        for n in H264.nals(frame) {
+            guard let prefix = H264.clearBytes(frame, n) else { return nil }
+            let end = whole.count + 4 + prefix
+            if let last = clear.last, last.upperBound == whole.count { clear[clear.count - 1] = last.lowerBound..<end }
+            else { clear.append(whole.count..<end) }
+            whole += H264.start   // always the long start code: receivers write it that way
+            whole += frame[n]
+        }
+        if clear.isEmpty { return nil }
+        let (readable, hidden) = DaveFrame.split(whole[...], clear)
+        let ranges = clear.flatMap { DaveFrame.leb128(UInt32($0.lowerBound)) + DaveFrame.leb128(UInt32($0.count)) }
+        for _ in 0..<10 {
+            let cipher = next()
+            let leb = DaveFrame.leb128(nonce)
+            let extra = 8 + leb.count + ranges.count + 3
+            if extra > 255 { return nil }
+            let sealed = cipher.seal(nonce: DaveFrame.fullNonce(nonce), plaintext: hidden, aad: readable, tagLength: 8)
+            var out = DaveFrame.join(readable, sealed[..<hidden.count], clear)
+            out += sealed[hidden.count...]
+            out += leb
+            out += ranges
+            out += [UInt8(extra), 0xFA, 0xFA]
+            if FrameEncryptor.noFalseStarts(out, clear) { return out }
+        }
+        return nil
+    }
+
+    private static func noFalseStarts(_ f: [UInt8], _ clear: [Range<Int>]) -> Bool {
+        var from = 0
+        for c in clear {
+            if from != c.lowerBound && H264.nextStart(f, max(0, from - 2), min(c.lowerBound + 2, f.count)) != nil { return false }
+            from = c.upperBound
+        }
+        return from == f.count || H264.nextStart(f, max(0, from - 2), f.count) == nil
     }
 }
 
@@ -534,8 +624,9 @@ final class FrameDecryptor {
             ciphers[gen] = c
             cipher = c
         }
-        guard let plain = cipher.open(nonce: DaveFrame.fullNonce(f.nonce), data: frame, offset: 0, count: f.ciphertextLength + 8,
-                                      aad: nil, tagLength: 8) else { return nil }
+        let (readable, hidden) = DaveFrame.split(frame[..<(f.ciphertextLength + 8)], f.clear)
+        guard let opened = cipher.open(nonce: DaveFrame.fullNonce(f.nonce), sealed: hidden, aad: readable, tagLength: 8) else { return nil }
+        let plain = DaveFrame.join(readable, opened[...], f.clear)
 
         if big >= expected {
             let gap = min(big - expected, FrameDecryptor.maxMissingNonces)

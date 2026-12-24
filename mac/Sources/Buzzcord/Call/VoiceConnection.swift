@@ -4,7 +4,8 @@ import Network
 
 // One connection to a Discord voice server (voice gateway v8): the websocket for signalling and
 // DAVE, and UDP for RTP audio with aead_aes256_gcm_rtpsize transport encryption. Opus frames go
-// in and out; audio devices live in AudioEngine. Everything runs on one serial queue.
+// in and out; audio devices live in AudioEngine. The video half (a camera, or a screen share on
+// a connection of its own) is in VoiceConnectionVideo.swift. Everything runs on one serial queue.
 final class VoiceConnection: @unchecked Sendable {
     static let mode = "aead_aes256_gcm_rtpsize"
     static let payloadType: UInt8 = 0x78   // Opus
@@ -14,6 +15,7 @@ final class VoiceConnection: @unchecked Sendable {
     private let serverId: String, sessionId: String, token: String
     private let userId: UInt64
     let dave: DaveSession
+    private(set) var video: VideoLine?
     let q = DispatchQueue(label: "Buzzcord voice", qos: .userInteractive)
 
     private var ws: URLSessionWebSocketTask?
@@ -42,9 +44,12 @@ final class VoiceConnection: @unchecked Sendable {
     var onSpeaking: ((UInt64, Bool) -> Void)?
     var onUserLeft: ((UInt64) -> Void)?
     var onPing: ((Int) -> Void)?
+    var onKeysChanged: (() -> Void)?                  // the encryption's state
 
-    // group: the DAVE group's id, which is the channel's for a call.
-    init(endpoint: String, serverId: String, userId: UInt64, group: UInt64, sessionId: String, token: String) {
+    var isReady: Bool { transport != nil }
+
+    // group: the DAVE group's id, which is the channel's for a call. video: nil for sound only.
+    init(endpoint: String, serverId: String, userId: UInt64, group: UInt64, sessionId: String, token: String, video: VideoLine.Kind? = nil) {
         var host = endpoint
         while host.hasSuffix("/") { host.removeLast() }
         if !host.hasPrefix("ws://") && !host.hasPrefix("wss://") { host = "wss://" + host }
@@ -57,6 +62,11 @@ final class VoiceConnection: @unchecked Sendable {
         dave.onSendBinary = { [weak self] op, payload in self?.sendBinary(op, Data(payload)) }
         dave.onSendJson = { [weak self] op, d in self?.send(op, d) }
         dave.onLog = { Log.write($0) }
+        self.video = video.map { VideoLine(self, $0) }
+        dave.onStateChanged = { [weak self] in
+            self?.video?.askOurselvesForKeyframe()   // new keys: a full picture everyone can open
+            self?.onKeysChanged?()
+        }
     }
 
     func start() { q.async { self.connect() } }
@@ -68,12 +78,13 @@ final class VoiceConnection: @unchecked Sendable {
         online = false
         heartbeat?.cancel()
         upkeep?.cancel()
+        video?.shutDown()
         ws?.cancel(with: .normalClosure, reason: nil)
         udp?.cancel()
         http.finishTasksAndInvalidate()
     }
 
-    private static func trace(_ s: String) { Log.write("voice: " + s) }
+    static func trace(_ s: String) { Log.write("voice: " + s) }
 
     // After a network drop or a crashed voice server the session usually still exists. Any
     // other close code means it's gone, and VoiceCall asks Discord for a new one.
@@ -99,8 +110,9 @@ final class VoiceConnection: @unchecked Sendable {
         if resumable {
             send(7, ["server_id": serverId, "session_id": sessionId, "token": token, "seq_ack": lastSeq])
         } else {
-            send(0, ["server_id": serverId, "user_id": String(userId), "session_id": sessionId, "token": token,
-                     "max_dave_protocol_version": DaveSession.maxProtocolVersion])
+            let identify: JObj = ["server_id": serverId, "user_id": String(userId), "session_id": sessionId, "token": token,
+                                  "max_dave_protocol_version": DaveSession.maxProtocolVersion]
+            send(0, identify.merging(video?.offer ?? [:]) { $1 })
         }
         receive(task)
         q.asyncAfter(deadline: .now() + 15) { [weak self] in
@@ -213,10 +225,13 @@ final class VoiceConnection: @unchecked Sendable {
             let audio = d.long("audio_ssrc")
             if audio > 0 { ssrcUsers[UInt32(truncatingIfNeeded: audio)] = uid }
             dave.setMember(uid, inCall: true)
+            if uid != userId { video?.state(uid, d) }
+        case 15: video?.wanted(d)
         case 8:   // hello
             startHeartbeat(Int(d.long("heartbeat_interval", 13750)))
         case 2:   // ready
             ssrc = UInt32(truncatingIfNeeded: d.long("ssrc"))
+            video?.ready(d)
             let modes = d.strs("modes")
             guard modes.isEmpty || modes.contains(VoiceConnection.mode), let ip = d.str("ip"),
                   let port = UInt16(exactly: d.long("port")).flatMap(NWEndpoint.Port.init(rawValue:)) else {
@@ -230,6 +245,7 @@ final class VoiceConnection: @unchecked Sendable {
             let key = (d.arr("secret_key") ?? []).compactMap { ($0 as? NSNumber)?.uint8Value }
             transport = SymmetricKey(data: key)
             dave.start(protocolVersion: Int(d.long("dave_protocol_version")))
+            video?.up()
             up()
             onReady?()
         case 9:   // resumed
@@ -246,10 +262,12 @@ final class VoiceConnection: @unchecked Sendable {
                 guard let uid = UInt64(s) else { continue }
                 dave.setMember(uid, inCall: true)
             }
+            video?.askOurselvesForKeyframe()
         case 13:  // client disconnected
             guard let uid = UInt64(d.str("user_id") ?? "") else { break }
             dave.setMember(uid, inCall: false)
             ssrcUsers = ssrcUsers.filter { $0.value != uid }
+            video?.drop(uid)
             onUserLeft?(uid)
         case 21: dave.onPrepareTransition(transitionId: Int(d.long("transition_id")), protocolVersion: Int(d.long("protocol_version")))
         case 22: dave.onExecuteTransition(transitionId: Int(d.long("transition_id")))
@@ -327,7 +345,9 @@ final class VoiceConnection: @unchecked Sendable {
                 while end < 72 && r[end] != 0 { end += 1 }
                 let address = String(decoding: r[8..<end], as: UTF8.self)
                 let ourPort = Int(r[72]) << 8 | Int(r[73])
-                self.send(1, ["protocol": "udp", "data": ["address": address, "port": ourPort, "mode": VoiceConnection.mode] as JObj])
+                var select: JObj = ["protocol": "udp", "data": ["address": address, "port": ourPort, "mode": VoiceConnection.mode] as JObj]
+                if self.video != nil { select["codecs"] = VideoLine.codecs }
+                self.send(1, select)
                 self.receiveUdp(c)
                 self.startUpkeep()
             }
@@ -359,20 +379,26 @@ final class VoiceConnection: @unchecked Sendable {
 
     private func receiveUdp(_ c: NWConnection) {
         c.receiveMessage { [weak self] data, _, _, error in
-            guard let self else { return }
-            self.q.async {
-                guard c === self.udp, !self.stopped else { return }
-                if let data { self.handlePacket([UInt8](data)) }
-                if error == nil || c.state == .ready { self.receiveUdp(c) }
-            }
+            guard let self, c === self.udp, !self.stopped else { return }
+            if let data { self.handlePacket([UInt8](data)) }
+            if error == nil || c.state == .ready { self.receiveUdp(c) }
         }
     }
 
     private func handlePacket(_ packet: [UInt8]) {
         if packet.count <= 8 { echoes += 1; lastEcho = Date(); return }   // our keepalives come back
-        if packet[1] >= 200 && packet[1] <= 206 { return }   // RTCP
-        if packet[1] & 0x7F != VoiceConnection.payloadType { return }   // WebRTC clients also send video/RTX keepalives and padding probes
         guard let key = transport else { return }
+        if packet[1] >= 200 && packet[1] <= 206 {
+            if let video, let p = VoiceConnection.openRtcp(key, packet) { video.feedback(p) }
+            return
+        }
+        let type = packet[1] & 0x7F
+        if let video, type == VideoSender.type || type == VideoSender.repairType {
+            guard let (seq, from, payload) = VoiceConnection.openRtp(key, packet) else { transportFailed += 1; return }
+            video.receive(RtpPacket(ssrc: from, timestamp: VoiceConnection.readU32(packet, 4), seq: seq, type: type, marker: packet[1] & 0x80 != 0, payload: payload))
+            return
+        }
+        if type != VoiceConnection.payloadType { return }   // WebRTC clients also send video/RTX keepalives and padding probes
         receivedPackets += 1
         guard let (seq, packetSsrc, payload) = VoiceConnection.openRtp(key, packet) else { transportFailed += 1; readable(false); return }
         guard let uid = ssrcUsers[packetSsrc] else {
@@ -404,8 +430,46 @@ final class VoiceConnection: @unchecked Sendable {
         }
     }
 
-    func setSpeaking(_ speaking: Bool) {
-        q.async { self.send(5, ["speaking": speaking ? 1 : 0, "delay": 0, "ssrc": self.ssrc]) }
+    func sendPicture(_ frame: [UInt8], _ time: UInt32) { q.async { self.video?.send(frame, time) } }
+    func startVideo(_ width: Int, _ height: Int, _ maxBitrate: Int) { q.async { self.video?.start(width, height, 30, maxBitrate) } }
+    func stopVideo() { q.async { self.video?.stop() } }
+    func wantVideo(_ on: Bool) { q.async { self.video?.want(on) } }
+    func restartVideo(_ user: UInt64) { q.async { self.video?.restart(user) } }
+
+    func setSpeaking(_ speaking: Bool) { q.async { self.saySpeaking(speaking) } }
+
+    func saySpeaking(_ speaking: Bool) {
+        send(5, ["speaking": !speaking ? 0 : video?.kind == .screen ? 2 : 1, "delay": 0, "ssrc": Int(ssrc)])
+    }
+
+    // Video packets, each with its two words of header extensions in front of the payload.
+    func sendRtp(_ packets: [(RtpPacket, [UInt8])]) {
+        guard let key = transport, let c = udp else { return }
+        c.batch {
+            for (p, payload) in packets {
+                sendNonce &+= 1
+                guard let sealed = VoiceConnection.sealRtp(key, p.seq, p.timestamp, p.ssrc, sendNonce, payload, type: p.type | (p.marker ? 0x80 : 0), extended: true) else { continue }
+                c.send(content: Data(sealed), completion: .contentProcessed { _ in })
+            }
+        }
+    }
+
+    // The first 8 bytes stay readable, the rest is encrypted.
+    func sendRtcp(_ p: [UInt8]) {
+        guard let key = transport, let c = udp, !stopped else { return }
+        sendNonce &+= 1
+        var counter = [UInt8](repeating: 0, count: 4)
+        VoiceConnection.writeU32(&counter, 0, sendNonce)
+        guard let box = try? AES.GCM.seal(p[8...], using: key, nonce: VoiceConnection.nonce(counter[...]), authenticating: p[..<8]) else { return }
+        c.send(content: Data(p[..<8] + [UInt8](box.ciphertext) + [UInt8](box.tag) + counter), completion: .contentProcessed { _ in })
+    }
+
+    static func openRtcp(_ key: SymmetricKey, _ p: [UInt8]) -> [UInt8]? {
+        let n = p.count
+        guard n >= 8 + 16 + 4,
+              let box = try? AES.GCM.SealedBox(nonce: nonce(p[(n - 4)...]), ciphertext: p[8..<(n - 20)], tag: p[(n - 20)..<(n - 4)]),
+              let plain = try? AES.GCM.open(box, using: key, authenticating: p[..<8]) else { return nil }
+        return p[..<8] + [UInt8](plain)
     }
 
     static func writeU32(_ b: inout [UInt8], _ o: Int, _ v: UInt32) {
@@ -420,11 +484,14 @@ final class VoiceConnection: @unchecked Sendable {
         try! AES.GCM.Nonce(data: Array(counter) + [UInt8](repeating: 0, count: 8))
     }
 
-    // Header (the AAD), then ciphertext and tag, then the 4-byte nonce counter.
-    static func sealRtp(_ key: SymmetricKey, _ seq: UInt16, _ timestamp: UInt32, _ ssrc: UInt32, _ nonceValue: UInt32, _ payload: [UInt8]) -> [UInt8]? {
-        var header = [UInt8](repeating: 0, count: 12)
-        header[0] = 0x80
-        header[1] = payloadType
+    // Header (the AAD), then ciphertext and tag, then the 4-byte nonce counter. extended: the
+    // payload starts with two words of header extensions.
+    static func sealRtp(_ key: SymmetricKey, _ seq: UInt16, _ timestamp: UInt32, _ ssrc: UInt32, _ nonceValue: UInt32, _ payload: [UInt8],
+                        type: UInt8 = payloadType, extended: Bool = false) -> [UInt8]? {
+        var header = [UInt8](repeating: 0, count: extended ? 16 : 12)
+        header[0] = extended ? 0x90 : 0x80
+        header[1] = type
+        if extended { header[12] = 0xBE; header[13] = 0xDE; header[15] = 2 }
         header[2] = UInt8(seq >> 8)
         header[3] = UInt8(seq & 0xFF)
         writeU32(&header, 4, timestamp)

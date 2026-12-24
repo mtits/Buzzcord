@@ -86,10 +86,11 @@ final class VoiceCall: ObservableObject {
     @Published private(set) var tick = 0   // speaking indicators and DAVE state
 
     private var speaking: Set<UInt64> = []
-    private var conn: VoiceConnection?
+    private(set) var conn: VoiceConnection?
+    private(set) lazy var video = CallVideo(self)
     private let onAir = OSAllocatedUnfairLock<VoiceConnection?>(initialState: nil)   // conn, for the audio thread
-    private var audio: AudioEngine?
-    private var ended = false
+    private(set) var audio: AudioEngine?
+    private(set) var ended = false
     private var poll: Timer?
 
     init(session: Session, channel: Channel, account: AccountController? = nil) {
@@ -130,11 +131,11 @@ final class VoiceCall: ObservableObject {
     // connection. Whatever else happens, the answer is the same: ask Discord for a new voice
     // session and connect to it. `line` counts sessions, so news about an old one is ignored.
 
-    private static let giveUp: TimeInterval = 300, settled: TimeInterval = 30
+    static let giveUp: TimeInterval = 300, settled: TimeInterval = 30
     private var line = 0, tries = 0, repairs = 0
     private var lostAt = Date.distantPast, readyAt: Date?
     private var ready = false, online = false   // the voice connection has a session; and it's answering right now
-    private var server: VoiceServer?
+    private(set) var server: VoiceServer?
 
     func connect() async {
         Log.write("call: joining " + (channel.isPrivate ? "a private call" : "a voice channel"))
@@ -144,7 +145,7 @@ final class VoiceCall: ObservableObject {
             case .moved(let to): self.moved(to)
             case .forgotten: Log.write("call: the main connection started over"); self.redial()
             case .removed: self.removed()
-            case .stream: break
+            case .stream(let what, let d): self.video.onStream(what, d)
             }
         }
         let startCall = channel.isPrivate && session.voiceMembers(channel.id).isEmpty
@@ -176,10 +177,13 @@ final class VoiceCall: ObservableObject {
         }
     }
 
+    func changed() { tick += 1 }
+
     private func use(_ c: VoiceConnection?) {
         conn?.stop()
         conn = c
         onAir.withLock { $0 = c }
+        video.wires.set { $0.camera = c }
         ready = false
         online = false
         speaking.removeAll()
@@ -191,33 +195,47 @@ final class VoiceCall: ObservableObject {
         line += 1
         let mine = line
         server = to
-        let c = VoiceConnection(endpoint: to.endpoint, serverId: to.serverId, userId: uid, group: cid, sessionId: to.sessionId, token: to.token)
+        let c = VoiceConnection(endpoint: to.endpoint, serverId: to.serverId, userId: uid, group: cid, sessionId: to.sessionId, token: to.token,
+                                video: video.refused ? nil : .camera)
         let now: (@escaping @MainActor (VoiceCall) -> Void) -> Void = { [weak self] what in
             DispatchQueue.main.async { if let self, !self.ended, mine == self.line { what(self) } }
         }
         c.onOpus = { [audio] u, seq, f in audio?.receive(u, seq, f) }
-        c.onReady = { now { $0.nowReady() } }
+        c.onReady = { [weak c] in
+            let canSend = c?.video?.canSend ?? false
+            now { $0.nowReady(canSend) }
+        }
         c.onState = { st in
             now {
                 $0.online = st == "Connected"
                 $0.state = $0.online ? $0.connectedState : $0.readyAt == nil ? st : "Reconnecting..."
             }
         }
-        c.onClosed = { code in now { $0.lost(code) } }
+        c.onClosed = { code in
+            now {
+                if !$0.ready && code >= 4000 { $0.video.failed() }
+                $0.lost(code)
+            }
+        }
+        if let v = c.video {
+            video.wires.connect(v)
+            v.onChanged = { now { $0.changed() } }
+        }
         c.onPing = { ms in now { $0.pingMs = ms } }
         c.onSpeaking = { u, on in now { if on { $0.speaking.insert(u) } else { $0.speaking.remove(u) }; $0.tick += 1 } }
         c.onUserLeft = { [audio] u in audio?.removeUser(u); now { $0.speaking.remove(u); $0.tick += 1 } }
-        c.dave.onStateChanged = { now { $0.tick += 1 } }
+        c.onKeysChanged = { now { $0.tick += 1 } }
         use(c)
         c.start()
     }
 
-    private func nowReady() {
+    private func nowReady(_ canSendVideo: Bool) {
         let first = readyAt == nil
         ready = true
         readyAt = Date()
         Log.write(first ? "call: connected" : "call: connected again")
         if meTalking { conn?.setSpeaking(true) }
+        if let conn { video.again(conn, canSend: canSendVideo, first: first) }
         if !first { return }
         if !VoiceManager.quiet {
             do { try audio?.start() } catch { Log.write("audio: \(error.localizedDescription)") }
@@ -305,7 +323,7 @@ final class VoiceCall: ObservableObject {
         update()
     }
 
-    private func update() {
+    func update() {
         audio?.muted = muted
         audio?.deafened = deafened
         if !ended && conn != nil { session.setVoice(guildId: guildId, channelId: channel.id, selfMute: muted, selfDeaf: deafened) }
@@ -313,7 +331,10 @@ final class VoiceCall: ObservableObject {
 
     func setVolume(_ userId: String, _ percent: Int) {
         Prefs.set("VoiceVolume." + userId, percent)
-        if let u = UInt64(userId) { audio?.setVolume(u, Float(percent) / 100) }
+        if let u = UInt64(userId) {
+            audio?.setVolume(u, Float(percent) / 100)
+            video.setVolume(u, Float(percent) / 100)
+        }
     }
 
     func volume(_ userId: String) -> Int { (Prefs.d.object(forKey: "VoiceVolume." + userId) as? NSNumber)?.intValue ?? 100 }
@@ -358,6 +379,7 @@ final class VoiceCall: ObservableObject {
         state = why
         Log.write("call: " + why)
         session.onVoiceNews = nil
+        video.end()
         session.voiceOver()
         poll?.invalidate()
         use(nil)
