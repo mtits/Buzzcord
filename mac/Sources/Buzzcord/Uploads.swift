@@ -144,6 +144,16 @@ enum Uploads {
         var isFolder = false
     }
 
+    // The files and folders behind these addresses, as they are on disk now; anything else is left out.
+    static func candidates(_ urls: [URL]) -> [(url: URL, file: Candidate)] {
+        urls.compactMap { u in
+            let v = try? u.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .fileSizeKey])
+            if v?.isDirectory == true { return (u, Candidate(name: u.lastPathComponent, size: 0, isFolder: true)) }
+            guard v?.isRegularFile == true else { return nil }
+            return (u, Candidate(name: u.lastPathComponent, size: Int64(v?.fileSize ?? 0)))
+        }
+    }
+
     struct CheckResult: Equatable {
         var accepted: [Int] = []   // indexes into the candidates
         var notes: [String] = []

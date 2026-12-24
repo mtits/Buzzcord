@@ -236,10 +236,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     // message: the message being alerted about; banners for messages can be answered in place.
-    func alert(account: String, channel: String?, title: String, body: String, sound: String? = "Pop", message: String? = nil) {
+    func alert(account: String, channel: String?, title: String, body: String, sound: String? = "Pop", message: String? = nil, banner: Bool = true) {
         if Notifier.paused { return }   // still in Mentions & Notifications; just no sound or banner
         if let sound, Prefs.bool("Sounds", true) { NSSound(named: NSSound.Name(sound))?.play() }
-        guard Prefs.bool("Banners", true) else { return }
+        guard banner, Prefs.bool("Banners", true) else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body.count > 240 ? String(body.prefix(240)) + "..." : body
