@@ -1,5 +1,12 @@
 'use strict';
-// The bridge to Buzzcord (ModernForm.cs), the state it sends, and small DOM helpers.
+// The bridge to Buzzcord (ModernForm.cs, or ModernWindow.swift on the Mac), the state it sends,
+// and small DOM helpers.
+
+// The Mac app sets this before the page loads; without it, this is Windows. Everything that
+// differs between the two asks here: the bridge, a few words, and which keys do what.
+const MAC = window.__platform === 'mac';
+if (MAC) document.documentElement.dataset.platform = 'mac';
+const keys = (k, shift) => MAC ? (shift ? '⇧' : '') + '⌘' + k : 'Ctrl+' + k;
 
 const $ = (s, root = document) => root.querySelector(s);
 
@@ -50,10 +57,13 @@ const btn = (label, onclick, cls = '') => h('button.btn' + (cls && '.' + cls), {
 
 // ---- Bridge ----
 
-const bridge = window.__bridge || {
+const bridge = window.__bridge || (MAC ? {
+  post: s => webkit.messageHandlers.host.postMessage(s),
+  listen: f => { window.__receive = f; }
+} : {
   post: (s, files) => files ? chrome.webview.postMessageWithAdditionalObjects(s, files) : chrome.webview.postMessage(s),
   listen: f => chrome.webview.addEventListener('message', e => f(e.data))
-};
+});
 const waiting = new Map();
 let nextId = 1;
 
