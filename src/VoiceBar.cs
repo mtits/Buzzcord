@@ -7,13 +7,13 @@ using System.Windows.Forms;
 namespace Buzzcord
 {
     // The strip at the bottom of the buddy list while that account is in a call: where you are,
-    // who's there (lit up while talking), and Mute / Deafen / Leave.
+    // who's there (lit up while talking), Mute / Deafen / Leave, and video.
     public class VoiceBar : BufferedPanel
     {
         readonly Session session;
         readonly Timer refresh = new Timer { Interval = 150 };
         readonly ToolTip tip = new ToolTip();
-        readonly List<KeyValuePair<Rectangle, string>> hits = new List<KeyValuePair<Rectangle, string>>();   // area -> "mute", "deafen", "leave", "lock", or "u<id>"
+        readonly List<KeyValuePair<Rectangle, string>> hits = new List<KeyValuePair<Rectangle, string>>();   // area -> "mute", "deafen", "leave", "camera", "screen", "video", "lock", or "u<id>"
         static readonly Font fTitle = Dpi.F("Tahoma", 8.25f, FontStyle.Bold), fText = Dpi.F("Tahoma", 7.5f), fButton = Dpi.F("Tahoma", 7.5f, FontStyle.Bold);
         const TextFormatFlags Flags = TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
         string lastTip;
@@ -46,7 +46,7 @@ namespace Buzzcord
         {
             bool show = Call != null;
             Visible = show;
-            Height = show ? S(74) : 0;
+            Height = show ? S(104) : 0;
             refresh.Enabled = show;
             Invalidate();
         }
@@ -81,6 +81,27 @@ namespace Buzzcord
             right = Button(g, ref right, y, bh, "Leave", "leave", Color.FromArgb(0xC8, 0x3A, 0x3A), Color.White);
             Button(g, ref right, y, bh, call.Deafened ? "Undeafen" : "Deafen", "deafen", call.Deafened ? Color.FromArgb(0xD0, 0x30, 0x30) : Theme.Window, call.Deafened ? Color.White : Theme.Text);
             Button(g, ref right, y, bh, call.Muted ? "Unmute" : "Mute", "mute", call.Muted ? Color.FromArgb(0xD0, 0x30, 0x30) : Theme.Window, call.Muted ? Color.White : Theme.Text);
+
+            // Video on its own row; what others show comes first, where there's room for it.
+            int end = b.Width - S(8), vy = S(70);
+            var on = Icons.PurpleLight;
+            Button(g, ref end, vy, bh, call.Sharing ? "Stop sharing" : "Share screen", "screen", call.Sharing ? on : Theme.Window, call.Sharing ? Color.White : Theme.Text);
+            Button(g, ref end, vy, bh, call.CameraOn ? "Camera off" : "Camera", "camera", call.CameraOn ? on : Theme.Window, call.CameraOn ? Color.White : Theme.Text);
+            string sharer = null;
+            int cameras = 0;
+            foreach (var uid in call.Participants)
+            {
+                if (session.Me != null && uid == session.Me.Id) continue;
+                if (call.HasScreen(uid)) sharer = uid;
+                if (call.HasCamera(uid)) cameras++;
+            }
+            if (sharer != null || cameras > 0)
+            {
+                var link = new Rectangle(S(8), vy, Math.Max(0, end - S(12)), bh);
+                string seen = sharer != null ? "Watch " + session.NameOf(sharer) + "'s screen" : cameras == 1 ? "See their camera" : "See " + cameras + " cameras";
+                TextRenderer.DrawText(g, seen, fButton, link, Theme.Link, Flags | TextFormatFlags.VerticalCenter);
+                hits.Add(new KeyValuePair<Rectangle, string>(link, "video" + sharer));
+            }
 
             int x = S(8), size = S(24);
             foreach (var uid in call.Participants)
@@ -145,6 +166,8 @@ namespace Buzzcord
             if (hit == "mute") call.SetMuted(!call.Muted);
             else if (hit == "deafen") call.SetDeafened(!call.Deafened);
             else if (hit == "leave") call.Leave();
+            else if (hit == "camera" || hit == "screen") CallWindow.Toggle(call, hit == "screen");
+            else if (hit.StartsWith("video")) CallWindow.Open(call, hit.Length > 5 ? "watch" : null, hit.Substring(5));
             else if (hit.StartsWith("u")) ShowUserMenu(call, hit.Substring(1), e.Location);
         }
 

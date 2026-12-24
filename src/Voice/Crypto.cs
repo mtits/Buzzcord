@@ -61,7 +61,7 @@ namespace Buzzcord
     // AES-GCM (NIST SP 800-38D) with 96-bit nonces and any tag length from 4 to 16 bytes.
     public sealed class AesGcm : IDisposable
     {
-        readonly ICryptoTransform aes;
+        readonly ICryptoTransform aes;   // locked: audio out, video out and everything coming in share one key
         readonly ulong hHi, hLo;
 
         public AesGcm(byte[] key)
@@ -125,7 +125,7 @@ namespace Buzzcord
                 counters[i * 16 + 14] = (byte)(c >> 8);
                 counters[i * 16 + 15] = (byte)c;
             }
-            aes.TransformBlock(counters, 0, counters.Length, counters, 0);
+            lock (aes) aes.TransformBlock(counters, 0, counters.Length, counters, 0);
             for (int i = 0; i < count; i++) output[outOff + i] = (byte)(input[inOff + i] ^ counters[i]);
         }
 
@@ -141,7 +141,7 @@ namespace Buzzcord
             var j0 = new byte[16];
             Buffer.BlockCopy(nonce, 0, j0, 0, 12);
             j0[15] = 1;
-            aes.TransformBlock(j0, 0, 16, j0, 0);
+            lock (aes) aes.TransformBlock(j0, 0, 16, j0, 0);
             var tag = new byte[16];
             WriteU64(tag, 0, zHi ^ ReadU64(j0, 0));
             WriteU64(tag, 8, zLo ^ ReadU64(j0, 8));

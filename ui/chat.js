@@ -264,6 +264,7 @@ function drawHead() {
   if (head.about === about && head.firstChild) return; head.about = about;
   fill(head, iconBtn('back', 'Back', closeChat, 'only-narrow'), h('button.plain.chinfo', { type: 'button', title: c.kind === 'dm' ? 'Profile' : 'Who’s here', onclick: toggleInfo }, chatPic(a, c, 38), h('span.ctitle', null, h('b', null, title), h('small', null, subtitle(a, c)))),
     c.kind !== 'channel' ? h('button.callpill' + (inside ? '.on' : ''), { type: 'button', title: inside ? 'Leave the call' : 'Start a voice call (rings them), or join the one going on', onclick: () => inside ? host('hangup') : quiet(say('call', a.key, c.id)) }, icon('phone', 16), h('span', null, inside ? 'Hang up' : 'Call')) : null,
+    c.kind !== 'channel' && !(inside && S.call.camera) ? iconBtn('cam', inside ? 'Turn your camera on' : 'Start a video call', () => quiet(say('videoCall', a.key, c.id))) : null,
     iconBtn('search', 'Search messages (Ctrl+F)', searchChat), iconBtn('people', c.kind === 'dm' ? 'Profile' : 'Who’s here', toggleInfo), iconBtn('dots', 'More', e => chatMenu(e, a, c)));
 }
 

@@ -260,8 +260,12 @@ async function openPerson(a, id) {
 function drawCall() {
   const v = S.call; callBox.hidden = !v; if (!v) return;
   const b = (name, label, fn, on, cls = '') => { const e = iconBtn(name, label, () => host(fn), cls); if (on !== undefined) e.setAttribute('aria-pressed', String(on)); return e; };
+  const video = (name, label, what, on) => { const e = iconBtn(name, label, () => quiet(say('video', what)), 'on'); e.setAttribute('aria-pressed', String(on)); return e; };
+  const others = v.people.filter(p => !p.me), sharer = others.find(p => p.screen), cams = others.filter(p => p.camera);
+  const seen = sharer ? sharer.name + ' is sharing their screen' : cams.length === 1 ? cams[0].name + '’s camera is on' : cams.length ? cams.length + ' cameras are on' : null;
   fill(callBox, h('button.calltitle', { type: 'button', title: 'Open the chat', onclick: () => openChat(v.key, v.channel, true) }, h('i.st.' + (v.connected ? 'online' : 'idle')), h('span.mid', null, h('b.name', null, v.title), h('small.line', null, v.state + (v.connected && v.ping >= 0 ? ', ' + v.ping + ' ms' : '')))),
-    h('div.callpeople', null, v.people.slice(0, 8).map(p => h('span.cp' + (p.talking ? '.talking' : ''), { title: p.name + (p.muted ? ', muted' : p.talking ? ', talking' : '') }, avatar(p.id, p.name, p.pic, 30), p.muted && h('i', null, icon('micoff', 11)))), v.people.length > 8 ? h('small', null, '+' + (v.people.length - 8)) : null, h('span.grow'),
-      b(v.muted ? 'micoff' : 'mic', v.muted ? 'Unmute' : 'Mute', 'mute', v.muted), b(v.deaf ? 'deaf' : 'phones', v.deaf ? 'Undeafen' : 'Deafen', 'deafen', v.deaf), b('phone', 'Hang up', 'hangup', undefined, 'hang')),
+    h('div.callpeople', null, v.people.slice(0, 8).map(p => h('span.cp' + (p.talking ? '.talking' : ''), { title: p.name + (p.muted ? ', muted' : p.talking ? ', talking' : '') }, avatar(p.id, p.name, p.pic, 30), p.muted && h('i', null, icon('micoff', 11)))), v.people.length > 8 ? h('small', null, '+' + (v.people.length - 8)) : null),
+    h('div.callbtns', null, b(v.muted ? 'micoff' : 'mic', v.muted ? 'Unmute' : 'Mute', 'mute', v.muted), b(v.deaf ? 'deaf' : 'phones', v.deaf ? 'Undeafen' : 'Deafen', 'deafen', v.deaf), video('cam', v.camera ? 'Turn the camera off' : 'Turn the camera on', 'camera', v.camera), video('screen', v.sharing ? 'Stop sharing' : 'Share a screen or window', 'screen', v.sharing), b('phone', 'Hang up', 'hangup', undefined, 'hang')),
+    seen && h('button.watchline', { type: 'button', onclick: () => say('video', sharer ? 'watch' : null, sharer ? sharer.id : null) }, icon(sharer ? 'screen' : 'cam', 16), h('span.grow', null, seen), 'Watch'),
     v.code && h('small.lockline', { title: 'End-to-end encrypted. If everyone in the call sees the same code, nobody is listening in.' }, icon('lock', 13), h('span', null, v.code)));
 }

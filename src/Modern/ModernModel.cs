@@ -440,12 +440,18 @@ namespace Buzzcord
                 v.Session.VoiceStates.TryGetValue(id, out vs);
                 p["id"] = id;
                 p["talking"] = v.IsSpeaking(id);
+                p["me"] = v.Session.Me != null && id == v.Session.Me.Id;
+                p["camera"] = v.HasCamera(id);
+                p["screen"] = v.HasScreen(id);
+                p["watching"] = v.IsWatching(id);
+                p["live"] = v.IsLive(id);
                 p["muted"] = vs != null && (vs.SelfMute || vs.Mute || vs.SelfDeaf || vs.Deaf);
                 p["volume"] = Settings.GetInt("VoiceVolume." + id, 100);
                 people.Add(p);
             }
             return Json.O("key", v.Session.TokenKey, "channel", v.ChannelId, "title", v.Title, "state", v.Error ?? (v.Securing ? "Securing the call…" : v.State),
-                "connected", v.Connected, "ping", v.PingMs, "muted", v.Muted, "deaf", v.Deafened, "code", v.Encrypted ? v.PrivacyCode : null, "people", people);
+                "connected", v.Connected, "ping", v.PingMs, "muted", v.Muted, "deaf", v.Deafened,
+                "camera", v.CameraOn, "sharing", v.Sharing, "maxScreen", (long)v.MaxScreenHeight, "code", v.Encrypted ? v.PrivacyCode : null, "people", people);
         }
     }
 }

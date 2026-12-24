@@ -63,7 +63,7 @@ namespace Buzzcord
         }
     }
 
-    public sealed class VoiceCall
+    public sealed partial class VoiceCall
     {
         public readonly Session Session;
         public Channel Channel { get; private set; }
@@ -158,6 +158,7 @@ namespace Buzzcord
             Session.VoiceServerChanged += Moved;
             Session.VoiceForgotten += Forgotten;
             Session.VoiceRemoved += Removed;
+            Session.StreamNews += StreamNews;
             try
             {
                 bool startCall = Channel.IsPrivate && Session.VoiceMembers(ChannelId).Count == 0;
@@ -196,21 +197,25 @@ namespace Buzzcord
             if (conn != null) conn.Stop();
             lock (speaking) speaking.Clear();
             server = to;
-            var c = new VoiceConnection(to.Endpoint, to.ServerId, ulong.Parse(Session.Me.Id), ulong.Parse(ChannelId), to.SessionId, to.Token);
+            var c = new VoiceConnection(to.Endpoint, to.ServerId, ulong.Parse(Session.Me.Id), ulong.Parse(ChannelId), to.SessionId, to.Token, videoRefused ? null : "video");
             Action<Action> now = a => Post(() => { if (!ended && mine == line) a(); });
             c.OpusReceived += (u, seq, f) => audio.Receive(u, seq, f);
+            WireVideo(c, now);
+            bool up = false;
             c.Ready += () => now(() =>
             {
                 bool first = readyAt == DateTime.MinValue;
+                up = true;
                 readyAt = DateTime.UtcNow;
                 Program.Log(first ? "call: connected" : "call: connected again");
                 if (MeTalking) c.SetSpeaking(true);
+                VideoAgain(c, first);
                 if (!first) return;
                 if (VoiceManager.OpenDevices) audio.Start(VoiceManager.InputDevice, VoiceManager.OutputDevice);
                 Sounds.Joined();
             });
             c.StateChanged += st => now(() => { State = st == "Connected" ? "Voice connected" : readyAt == DateTime.MinValue ? st : "Reconnecting..."; Raise(); });
-            c.Closed += code => now(() => Lost(code));
+            c.Closed += code => now(() => { if (!up && code >= 4000) VideoFailed(); Lost(code); });
             c.Ping += ms => now(() => { PingMs = ms; Raise(); });
             c.Speaking += (u, on) => { lock (speaking) { if (on) speaking.Add(u); else speaking.Remove(u); } now(Raise); };
             c.UserLeft += u => { audio.RemoveUser(u); lock (speaking) speaking.Remove(u); now(Raise); };
@@ -351,6 +356,8 @@ namespace Buzzcord
             Session.VoiceServerChanged -= Moved;
             Session.VoiceForgotten -= Forgotten;
             Session.VoiceRemoved -= Removed;
+            Session.StreamNews -= StreamNews;
+            EndVideo();
             Session.VoiceOver();
             if (conn != null) conn.Stop();
             if (audio != null) audio.Dispose();

@@ -19,7 +19,7 @@ namespace Buzzcord
     public class ModernForm : Form
     {
         const string Origin = "https://app.buzzcord.example/";
-        const string Pictures = "https://cdn.discordapp.com https://media.discordapp.net https://images-ext-1.discordapp.net https://images-ext-2.discordapp.net";
+        internal const string Pictures = "https://cdn.discordapp.com https://media.discordapp.net https://images-ext-1.discordapp.net https://images-ext-2.discordapp.net";
         const string Policy = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://i.scdn.co "
             + Pictures + "; media-src " + Pictures + "; base-uri 'none'; form-action 'none'";
         const string BuzzText = "BUZZ!!!";
@@ -395,7 +395,7 @@ namespace Buzzcord
                 core.Settings.AreBrowserAcceleratorKeysEnabled = false;
                 view.ZoomFactor = Settings.GetInt("TextSize", 100) / 100.0;
                 core.AddWebResourceRequestedFilter(Origin + "*", CoreWebView2WebResourceContext.All);
-                core.WebResourceRequested += (s, e) => e.Response = Serve(env, new Uri(e.Request.Uri).AbsolutePath.TrimStart('/'));
+                core.WebResourceRequested += (s, e) => e.Response = Serve(env, new Uri(e.Request.Uri).AbsolutePath.TrimStart('/'), Policy);
                 core.WebMessageReceived += Received;
                 // The page never leaves the app: links open in the normal browser.
                 core.NavigationStarting += (s, e) => { if (!e.Uri.StartsWith(Origin)) { e.Cancel = true; OpenWeb(e.Uri); } };
@@ -423,12 +423,12 @@ namespace Buzzcord
         // A file of the page, or null. Public for the self-test.
         public static Stream PageFile(string name) { return Assembly.GetExecutingAssembly().GetManifestResourceStream("Buzzcord.ui." + name); }
 
-        static CoreWebView2WebResourceResponse Serve(CoreWebView2Environment env, string name)
+        internal static CoreWebView2WebResourceResponse Serve(CoreWebView2Environment env, string name, string policy)
         {
             string type;
             var file = Types.TryGetValue(Path.GetExtension(name), out type) ? PageFile(name) : null;
             if (file == null) return env.CreateWebResourceResponse(null, 404, "Not Found", "");
-            return env.CreateWebResourceResponse(file, 200, "OK", "Content-Type: " + type + "; charset=utf-8\nCache-Control: no-store\nContent-Security-Policy: " + Policy);
+            return env.CreateWebResourceResponse(file, 200, "OK", "Content-Type: " + type + "; charset=utf-8\nCache-Control: no-store\nContent-Security-Policy: " + policy);
         }
 
         static void OpenWeb(string url)
@@ -488,6 +488,11 @@ namespace Buzzcord
                 case "close": LeaveChat(); return true;
                 case "unread": return await Unread();
                 case "hangup": VoiceManager.Leave(); return true;
+                case "video":
+                    string what = args.Count > 0 ? args[0] as string : null;
+                    if (what == "camera" || what == "screen") CallWindow.Toggle(VoiceManager.Current, what == "screen");
+                    else CallWindow.Open(VoiceManager.Current, what, args.Count > 1 ? args[1] as string : null);
+                    return true;
                 case "mute": if (VoiceManager.Current != null) VoiceManager.Current.SetMuted(!VoiceManager.Current.Muted); return true;
                 case "deafen": if (VoiceManager.Current != null) VoiceManager.Current.SetDeafened(!VoiceManager.Current.Deafened); return true;
                 case "volume": if (VoiceManager.Current != null) VoiceManager.Current.SetVolume(str(0), Math.Max(0, Math.Min(200, int.Parse(str(1))))); return true;
@@ -572,6 +577,10 @@ namespace Buzzcord
                     return true;
                 case "saved": BuddyListForm.OpenFolder(AutoSaver.FolderFor(s, ch)); return true;
                 case "call": await VoiceManager.Join(s, ch); return true;
+                case "videoCall":
+                    await VoiceManager.Join(s, ch);
+                    if (VoiceManager.IsIn(s, ch.Id) && !VoiceManager.Current.CameraOn) CallWindow.Open(VoiceManager.Current, "camera");
+                    return true;
             }
             throw new ArgumentException("unknown function " + fn);
         }

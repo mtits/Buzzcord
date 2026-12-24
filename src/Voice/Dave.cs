@@ -404,6 +404,17 @@ namespace Buzzcord
             }
         }
 
+        // An H.264 picture from us. Null when it can't be encrypted yet: a camera never goes out
+        // readable in a call that is meant to be encrypted.
+        public byte[] EncryptVideo(byte[] frame)
+        {
+            lock (sync)
+            {
+                if (ProtocolVersion == 0) return frame;
+                return encryptor != null ? encryptor.EncryptVideo(frame) : null;
+            }
+        }
+
         // A frame from someone else; null if it can't be trusted.
         public byte[] Decrypt(ulong userId, byte[] frame)
         {
@@ -452,12 +463,14 @@ namespace Buzzcord
         public void Erase(uint generation) { keys.Remove(generation); }
     }
 
-    // The DAVE frame trailer: 8-byte tag, ULEB128 nonce, unencrypted ranges (none for Opus),
+    // The DAVE frame trailer: 8-byte tag, ULEB128 nonce, unencrypted ranges (offset and size;
+    // none for Opus, the parts packetizers read for video),
     // a size byte and the 0xFAFA marker.
     public sealed class DaveFrame
     {
-        public int CiphertextLength;
+        public int CiphertextLength;   // everything before the tag
         public uint Nonce;
+        public List<KeyValuePair<int, int>> Clear = new List<KeyValuePair<int, int>>();
 
         public static DaveFrame Parse(byte[] f)
         {
@@ -467,18 +480,55 @@ namespace Buzzcord
             if (supplemental < 11 || supplemental > n) return null;
             int tagAt = n - supplemental;
             int pos = tagAt + 8, end = n - 3;
-            ulong nonce = 0;
-            int shift = 0;
-            while (true)
+            uint nonce;
+            if (!ReadLeb(f, ref pos, end, out nonce)) return null;
+            var frame = new DaveFrame { CiphertextLength = tagAt, Nonce = nonce };
+            long last = 0;
+            while (pos < end)
             {
-                if (pos >= end || shift > 28) return null;
+                uint offset, size;
+                if (!ReadLeb(f, ref pos, end, out offset) || !ReadLeb(f, ref pos, end, out size)) return null;
+                if (offset < last || (long)offset + size > tagAt) return null;
+                last = (long)offset + size;
+                frame.Clear.Add(new KeyValuePair<int, int>((int)offset, (int)size));
+            }
+            return frame;
+        }
+
+        static bool ReadLeb(byte[] f, ref int pos, int end, out uint value)
+        {
+            ulong v = 0;
+            value = 0;
+            for (int shift = 0; ; shift += 7)
+            {
+                if (pos >= end || shift > 28) return false;
                 byte b = f[pos++];
-                nonce |= (ulong)(b & 0x7F) << shift;
-                shift += 7;
+                v |= (ulong)(b & 0x7F) << shift;
                 if ((b & 0x80) == 0) break;
             }
-            if (pos != end || nonce > uint.MaxValue) return null; // unencrypted ranges aren't used for audio
-            return new DaveFrame { CiphertextLength = tagAt, Nonce = (uint)nonce };
+            if (v > uint.MaxValue) return false;
+            value = (uint)v;
+            return true;
+        }
+
+        // Splits a frame into its readable and its encrypted bytes, or (join) puts them back.
+        public static void Copy(byte[] frame, int length, List<KeyValuePair<int, int>> clear, byte[] readable, byte[] hidden, bool join)
+        {
+            int at = 0, r = 0, h = 0;
+            Action<byte[], int, int> move = (part, offset, n) =>
+            {
+                if (join) Buffer.BlockCopy(part, offset, frame, at, n); else Buffer.BlockCopy(frame, at, part, offset, n);
+                at += n;
+            };
+            foreach (var c in clear)
+            {
+                int gap = c.Key - at;
+                move(hidden, h, gap);
+                h += gap;
+                move(readable, r, c.Value);
+                r += c.Value;
+            }
+            move(hidden, h, length - at);
         }
 
         public static byte[] Leb128(uint v)
@@ -513,7 +563,7 @@ namespace Buzzcord
 
         public FrameEncryptor(HashRatchet ratchet) { this.ratchet = ratchet; }
 
-        public byte[] Encrypt(byte[] frame)
+        void Next()
         {
             nonce++;
             uint gen = DaveFrame.WrappedGeneration(generation, nonce >> 24);
@@ -523,10 +573,73 @@ namespace Buzzcord
                 if (cipher != null) cipher.Dispose();
                 cipher = new AesGcm(ratchet.Get(generation));
             }
+        }
+
+        public byte[] Encrypt(byte[] frame)
+        {
+            Next();
             var sealedFrame = cipher.Seal(DaveFrame.FullNonce(nonce), frame, null, 8);
             var leb = DaveFrame.Leb128(nonce);
             var w = new TlsWriter().Raw(sealedFrame).Raw(leb).U8(8 + leb.Length + 3).U8(0xFA).U8(0xFA);
             return w.ToArray();
+        }
+
+        // Same keys and nonces as audio. The encrypted bytes mustn't look like the start of a new
+        // part, or the packets would be cut in the wrong place; then the next nonce gets a try.
+        public byte[] EncryptVideo(byte[] frame)
+        {
+            var nals = H264.Nals(frame);
+            var clear = new List<KeyValuePair<int, int>>();
+            int length = 0, readableLength = 0;
+            foreach (var n in nals)
+            {
+                int prefix = H264.ClearBytes(frame, n.Key, n.Value);
+                if (prefix < 0) return null;
+                if (clear.Count > 0 && clear[clear.Count - 1].Key + clear[clear.Count - 1].Value == length)
+                    clear[clear.Count - 1] = new KeyValuePair<int, int>(clear[clear.Count - 1].Key, clear[clear.Count - 1].Value + 4 + prefix);
+                else clear.Add(new KeyValuePair<int, int>(length, 4 + prefix));
+                length += 4 + n.Value;
+                readableLength += 4 + prefix;
+            }
+            if (nals.Count == 0) return null;
+            var whole = new byte[length];
+            int at = 0;
+            foreach (var n in nals)
+            {
+                whole[at + 3] = 1;   // always the long start code: receivers write it that way
+                Buffer.BlockCopy(frame, n.Key, whole, at + 4, n.Value);
+                at += 4 + n.Value;
+            }
+            var readable = new byte[readableLength];
+            var hidden = new byte[length - readableLength];
+            DaveFrame.Copy(whole, length, clear, readable, hidden, false);
+            var ranges = new TlsWriter();
+            foreach (var c in clear) ranges.Raw(DaveFrame.Leb128((uint)c.Key)).Raw(DaveFrame.Leb128((uint)c.Value));
+            var rangeBytes = ranges.ToArray();
+
+            for (int attempt = 0; attempt < 10; attempt++)
+            {
+                Next();
+                var leb = DaveFrame.Leb128(nonce);
+                int extra = 8 + leb.Length + rangeBytes.Length + 3;
+                if (extra > 255) return null;
+                var sealedBytes = cipher.Seal(DaveFrame.FullNonce(nonce), hidden, readable, 8);
+                DaveFrame.Copy(whole, length, clear, readable, sealedBytes, true);
+                var output = new TlsWriter().Raw(whole).Raw(Bytes.Slice(sealedBytes, hidden.Length, 8)).Raw(leb).Raw(rangeBytes).U8(extra).U8(0xFA).U8(0xFA).ToArray();
+                if (NoFalseStarts(output, clear)) return output;
+            }
+            return null;
+        }
+
+        static bool NoFalseStarts(byte[] f, List<KeyValuePair<int, int>> clear)
+        {
+            int from = 0, offset, nal;
+            foreach (var c in clear)
+            {
+                if (from != c.Key && H264.NextStart(f, Math.Max(0, from - 2), Math.Min(c.Key + 2, f.Length), out offset, out nal)) return false;
+                from = c.Key + c.Value;
+            }
+            return from == f.Length || !H264.NextStart(f, Math.Max(0, from - 2), f.Length, out offset, out nal);
         }
     }
 
@@ -563,7 +676,19 @@ namespace Buzzcord
                 if (key == null) return null;
                 ciphers[gen] = cipher = new AesGcm(key);
             }
-            var plain = cipher.Open(DaveFrame.FullNonce(f.Nonce), frame, 0, f.CiphertextLength + 8, null, 8);
+            byte[] plain;
+            if (f.Clear.Count == 0) plain = cipher.Open(DaveFrame.FullNonce(f.Nonce), frame, 0, f.CiphertextLength + 8, null, 8);
+            else
+            {
+                int readableLength = 0;
+                foreach (var c in f.Clear) readableLength += c.Value;
+                var readable = new byte[readableLength];
+                var hidden = new byte[f.CiphertextLength - readableLength + 8];
+                DaveFrame.Copy(frame, f.CiphertextLength + 8, f.Clear, readable, hidden, false);
+                var opened = cipher.Open(DaveFrame.FullNonce(f.Nonce), hidden, readable, 8);
+                plain = opened != null ? new byte[f.CiphertextLength] : null;
+                if (plain != null) DaveFrame.Copy(plain, plain.Length, f.Clear, readable, opened, true);
+            }
             if (plain == null) return null;
 
             if (big >= expected)

@@ -457,6 +457,7 @@ namespace Buzzcord
         public event Action<VoiceServer> VoiceServerChanged;     // it moved to another server or channel; connect there
         public event Action VoiceForgotten;                      // the gateway session is new, so Discord dropped us; join again
         public event Action VoiceRemoved;                        // we're no longer in it
+        public event Action<string, JObj> StreamNews;            // STREAM_CREATE, _SERVER_UPDATE and _DELETE: screen shares
         public bool SelfVideo;                                   // our camera is on, as others see it
         string mySessionVoice, voiceToken, voiceEndpoint, voiceServerId, wantedVoiceChannel;
         TaskCompletionSource<VoiceServer> pendingVoice;
@@ -852,6 +853,9 @@ namespace Buzzcord
                         if (cid != null && Calls.Remove(cid) && CallChanged != null) CallChanged(cid);
                         break;
                     }
+                case "STREAM_CREATE":
+                case "STREAM_SERVER_UPDATE":
+                case "STREAM_DELETE": if (StreamNews != null) StreamNews(t, d); break;
                 case "VOICE_SERVER_UPDATE":
                     voiceToken = d.Str("token");
                     voiceEndpoint = d.Str("endpoint");   // null while Discord moves the call to another server

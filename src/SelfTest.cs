@@ -107,6 +107,13 @@ namespace Buzzcord
             Check("Voice: outlasts an internet outage", VoiceOutageTest);
             Check("Voice: stays out after being removed", VoiceKickedTest);
             Check("Voice: starts over when the encryption keys never come", VoiceNoKeysTest);
+            Check("Video: end-to-end encryption of H.264", VideoEncryptionTest);
+            Check("Video: packets, loss and repair", VideoLossTest);
+            Check("Video: cameras both ways, through loss and reconnects", VideoCameraTest);
+            Check("Video: sharing a screen, through reconnects", VideoShareTest);
+            Check("Video: watching a shared screen", VideoWatchTest);
+            Check("Video: a share Discord refuses", VideoShareDeniedTest);
+            Check("Video: voice still works where video is refused", VideoRefusedTest);
             if (live)
             {
                 Check("Gateway rejects a fake token with 4004", GatewayTest);
@@ -1736,6 +1743,7 @@ namespace Buzzcord
                     break;
                 }
             RenderModern(app, s, dir);
+            captchaOutcome += "; video call: " + RenderCall(dir) + "; real capture: " + RenderRealShare();
             app.Windows.Remove(list);
             chat.Close();
             list.Exiting = true;

@@ -2,7 +2,7 @@
 
 **A lightweight, old-school messenger for Discord.** Buddy list, IM windows, BUZZ!, smileys and the
 yellow-and-purple look of the classic messengers, with plain Windows controls instead of a 400 MB
-browser. Several accounts at once, rich presence on all of them, and voice calls.
+browser. Several accounts at once, rich presence on all of them, voice and video calls.
 
 <p align="center">
   <img src="assets/screens/buddylist.png" alt="Buzzcord buddy list" width="300">
@@ -75,17 +75,20 @@ and `mac/PARITY.md` compares the two.
 - Color emoji everywhere: in messages (emoji-only messages show big, like Discord), reactions and the smiley picker.
 - Updates itself: it checks GitHub for a new release when it starts and every 6 hours, downloads it in the background, checks it against the release's SHA-256, and installs it when you restart (or the next time Buzzcord starts). Old files are cleaned up. Options > Update Buzzcord automatically; Help > Check for updates.
 - Help > Donate (PayPal, GCash or bank transfer) and About.
-- Voice calls (no video):
+- Voice and video calls:
   - **Server voice channels** appear in the buddy list with the people in them. Double-click one to join; whoever's talking is outlined in green.
   - **DMs and group chats:** the Call button in the chat window rings them. Incoming calls pop up a ringing window with Answer and Ignore, and missed calls go into the notification history.
   - **The voice bar** at the bottom of the buddy list shows who's there, with Mute, Deafen and Leave. Right-click someone to change their volume.
   - **Options > Voice settings:** devices, voice activity (sensitivity with a live mic meter) or push-to-talk, mic volume, and "join muted". Push-to-talk only reads the key's state, with no keyboard hook.
+  - **Video:** Camera and Share screen on the voice bar, or Video in a chat. The call window shows everyone's cameras and shared screens; click one to make it big, double-click for full screen. Closing the window turns your camera and share off and leaves you in the call.
+  - **Screen sharing** goes up to 1080p with Nitro or on a level 2 server, else 720p, both at 30 frames a second. The sound of your PC isn't shared.
+  - **It comes back by itself** after a dropped connection, a moved voice server or an internet outage of up to five minutes, with your camera and screen share.
   - **One call at a time** across all accounts.
   - **Encryption:** calls are end-to-end encrypted with Discord's DAVE protocol (MLS). The lock icon on the voice bar shows the voice privacy code, which matches the one in the official app. The code is in `src\Voice\`, checked against the MLS working group's test vectors in `testdata\mls`.
   - **Audio:** Opus comes from Concentus (`lib\Concentus.dll`, Opus license), loaded from memory.
   - **No echo cancellation yet**, so use headphones.
 
-Not included: video calls and screen share, threads and forum channels, Nitro extras.
+Not included: threads and forum channels, Nitro extras.
 
 ## Privacy and safety
 

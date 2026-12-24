@@ -12,8 +12,9 @@ namespace Buzzcord
 {
     // One connection to a Discord voice server (voice gateway v8): the websocket for signalling
     // and DAVE, and UDP for RTP audio with aead_aes256_gcm_rtpsize transport encryption. Opus
-    // frames go in and out; audio devices live in AudioEngine.
-    public sealed class VoiceConnection : IDisposable
+    // frames go in and out; audio devices live in AudioEngine. The video half (a camera, or a
+    // screen share on a connection of its own) is in VoiceConnectionVideo.cs.
+    public sealed partial class VoiceConnection : IDisposable
     {
         public const string Mode = "aead_aes256_gcm_rtpsize";
         const byte PayloadType = 0x78;   // Opus
@@ -52,7 +53,9 @@ namespace Buzzcord
         public bool IsReady { get { return transport != null; } }
         public bool Online { get { return online; } }      // the voice gateway is answering right now
 
-        public VoiceConnection(string endpoint, string serverId, ulong userId, ulong channelId, string sessionId, string token)
+        // group: the DAVE group's id, which is the channel's for a call. video: null for sound only,
+        // "video" for a call with cameras, "screen" for a screen share.
+        public VoiceConnection(string endpoint, string serverId, ulong userId, ulong group, string sessionId, string token, string video = null)
         {
             string host = endpoint.StartsWith("ws://") || endpoint.StartsWith("wss://") ? endpoint.TrimEnd('/') : "wss://" + endpoint.TrimEnd('/');
             url = host + "/?v=8";
@@ -60,10 +63,12 @@ namespace Buzzcord
             this.userId = userId;
             this.sessionId = sessionId;
             this.token = token;
-            Dave = new DaveSession(userId, channelId);
+            this.video = video;
+            Dave = new DaveSession(userId, group);
             Dave.SendBinary += (op, payload) => SendBinary(op, payload);
             Dave.SendJson += (op, data) => Send(op, data);
             Dave.Log += Program.Log;
+            Dave.StateChanged += () => AskOurselvesForKeyframe();   // new keys: a full picture everyone can open
         }
 
         void Raise(string state) { if (StateChanged != null) StateChanged(state); }
@@ -76,6 +81,7 @@ namespace Buzzcord
             try { if (cts != null) cts.Cancel(); } catch (Exception) { }
             try { if (ws != null) ws.Abort(); } catch (Exception) { }
             try { if (udp != null) udp.Close(); } catch (Exception) { }
+            outgoing.CompleteAdding();
         }
 
         public void Dispose() { Stop(); }
@@ -108,8 +114,13 @@ namespace Buzzcord
                     Trace((resumable ? "resuming " : "connecting to ") + new Uri(url).Host);
                     await ws.ConnectAsync(new Uri(url), cts.Token).ConfigureAwait(false);
                     if (resumable) await Send(7, Json.O("server_id", serverId, "session_id", sessionId, "token", token, "seq_ack", lastSeq)).ConfigureAwait(false);
-                    else await Send(0, Json.O("server_id", serverId, "user_id", userId.ToString(), "session_id", sessionId, "token", token,
-                        "max_dave_protocol_version", (long)DaveSession.MaxProtocolVersion)).ConfigureAwait(false);
+                    else
+                    {
+                        var identify = Json.O("server_id", serverId, "user_id", userId.ToString(), "session_id", sessionId, "token", token,
+                            "max_dave_protocol_version", (long)DaveSession.MaxProtocolVersion);
+                        if (video != null) OfferVideo(identify);
+                        await Send(0, identify).ConfigureAwait(false);
+                    }
                     code = await ReceiveLoop().ConfigureAwait(false);
                 }
                 catch (Exception ex)
@@ -243,13 +254,18 @@ namespace Buzzcord
                         long audio = d.Long("audio_ssrc");
                         if (audio > 0) lock (ssrcUsers) ssrcUsers[(uint)audio] = uid;
                         Dave.SetMember(uid, true);
+                        if (video != null) VideoState(uid, d);
                         break;
                     }
+                case 15:  // how much of our video is wanted
+                    if (sender != null) Wanted(d);
+                    break;
                 case 8:   // hello
                     StartHeartbeat((int)d.Long("heartbeat_interval", 13750));
                     break;
                 case 2:   // ready
                     ssrc = (uint)d.Long("ssrc");
+                    if (video != null) VideoReady(d);
                     var modes = d.Arr("modes");
                     if (modes != null && !modes.Contains(Mode)) throw new InvalidOperationException("voice server doesn't offer " + Mode);
                     await SetUpUdp(d.Str("ip"), (int)d.Long("port")).ConfigureAwait(false);
@@ -262,6 +278,7 @@ namespace Buzzcord
                     transport = new AesGcm(bytes);
                     Dave.Start((int)d.Long("dave_protocol_version"));
                     new Thread(ReceiveUdp) { IsBackground = true, Name = "Buzzcord voice UDP" }.Start();
+                    if (video != null) await VideoUp().ConfigureAwait(false);
                     Up();
                     if (Ready != null) Ready();
                     break;
@@ -288,6 +305,7 @@ namespace Buzzcord
                         Dave.SetMember(uid, true);
                         if (UserJoined != null) UserJoined(uid);
                     }
+                    AskOurselvesForKeyframe();
                     break;
                 case 13:  // client disconnected
                     {
@@ -300,6 +318,7 @@ namespace Buzzcord
                             foreach (var kv in ssrcUsers) if (kv.Value == uid) gone.Add(kv.Key);
                             foreach (var s in gone) ssrcUsers.Remove(s);
                         }
+                        DropVideo(uid);
                         if (UserLeft != null) UserLeft(uid);
                         break;
                     }
@@ -370,6 +389,7 @@ namespace Buzzcord
         {
             if (udp != null) try { udp.Close(); } catch (Exception) { }
             udp = new UdpClient(0, AddressFamily.InterNetwork);
+            if (video != null) udp.Client.ReceiveBufferSize = udp.Client.SendBufferSize = 1 << 20;   // a full picture is a burst
             server = new IPEndPoint(IPAddress.Parse(ip), port);
             // IP discovery: ask the server what address and port it sees us on.
             var probe = new byte[74];
@@ -391,7 +411,9 @@ namespace Buzzcord
                 ourPort = (reply[72] << 8) | reply[73];
             }
             if (address == null) throw new InvalidOperationException("voice server didn't answer IP discovery");
-            await Send(1, Json.O("protocol", "udp", "data", Json.O("address", address, "port", (long)ourPort, "mode", Mode))).ConfigureAwait(false);
+            var select = Json.O("protocol", "udp", "data", Json.O("address", address, "port", (long)ourPort, "mode", Mode));
+            if (video != null) select["codecs"] = Codecs();
+            await Send(1, select).ConfigureAwait(false);
         }
 
         void ReceiveUdp()
@@ -414,7 +436,8 @@ namespace Buzzcord
                         var ka = BitConverter.GetBytes((ulong)keepAlive++);
                         socket.Send(ka, ka.Length, server);
                     }
-                    if (!socket.Client.Poll(250000, SelectMode.SelectRead)) continue;
+                    VideoTick();
+                    if (!socket.Client.Poll(VideoFlowing ? 15000 : 250000, SelectMode.SelectRead)) continue;
                     packet = socket.Receive(ref from);
                 }
                 catch (Exception) { if (stopped) return; Thread.Sleep(50); continue; }
@@ -428,8 +451,10 @@ namespace Buzzcord
             ushort seq;
             uint packetSsrc;
             if (packet.Length <= 8) { echoes++; lastEcho = DateTime.UtcNow; return; }   // our keepalives come back
-            if (packet[1] >= 200 && packet[1] <= 206) return;   // RTCP
-            if ((packet[1] & 0x7F) != PayloadType) return;   // WebRTC clients also send video/RTX keepalives and padding probes
+            if (packet[1] >= 200 && packet[1] <= 206) { if (video != null) HandleRtcp(packet); return; }
+            int type = packet[1] & 0x7F;
+            if (video != null && (type == VideoSender.Type || type == VideoSender.RepairType)) { HandleVideo(packet, type); return; }
+            if (type != PayloadType) return;   // WebRTC clients also send video/RTX keepalives and padding probes
             receivedPackets++;
             var payload = OpenRtp(transport, packet, out seq, out packetSsrc);
             if (payload == null) { transportFailed++; Readable(false); return; }
@@ -472,7 +497,7 @@ namespace Buzzcord
 
         public void SetSpeaking(bool speaking)
         {
-            Send(5, Json.O("speaking", speaking ? 1L : 0L, "delay", 0L, "ssrc", (long)ssrc)).ContinueWith(x => { var ignored = x.Exception; });
+            Send(5, Json.O("speaking", speaking ? video == "screen" ? 2L : 1L : 0L, "delay", 0L, "ssrc", (long)ssrc)).ContinueWith(x => { var ignored = x.Exception; });
         }
 
         static void WriteU32(byte[] b, int o, uint v) { b[o] = (byte)(v >> 24); b[o + 1] = (byte)(v >> 16); b[o + 2] = (byte)(v >> 8); b[o + 3] = (byte)v; }
@@ -488,9 +513,16 @@ namespace Buzzcord
         // Header (the AAD), then ciphertext and tag, then the 4-byte nonce counter.
         public static byte[] SealRtp(AesGcm key, ushort seq, uint timestamp, uint ssrc, uint nonce, byte[] payload)
         {
-            var header = new byte[12];
-            header[0] = 0x80;
-            header[1] = PayloadType;
+            return SealRtp(key, PayloadType, seq, timestamp, ssrc, nonce, payload, false);
+        }
+
+        // extended: the payload starts with two words of header extensions.
+        static byte[] SealRtp(AesGcm key, byte type, ushort seq, uint timestamp, uint ssrc, uint nonce, byte[] payload, bool extended)
+        {
+            var header = new byte[extended ? 16 : 12];
+            header[0] = (byte)(extended ? 0x90 : 0x80);
+            header[1] = type;
+            if (extended) { header[12] = 0xBE; header[13] = 0xDE; header[15] = 2; }
             header[2] = (byte)(seq >> 8);
             header[3] = (byte)seq;
             WriteU32(header, 4, timestamp);

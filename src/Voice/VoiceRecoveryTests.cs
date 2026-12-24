@@ -33,6 +33,17 @@ namespace Buzzcord
             public string[] Others = new string[0];
             public int HeartbeatMs = 30000;
 
+            // The video side: whoever connects to the same room gets each other's video.
+            sealed class Client { public Stream Stream; public string User, Room; public uint Ssrc; public IPEndPoint At; public JObj Video; }
+            readonly List<Client> clients = new List<Client>();
+            readonly Dictionary<string, Client> left = new Dictionary<string, Client>();            // by session, for resuming
+            readonly Dictionary<string, string> rooms = new Dictionary<string, string>();   // stream key -> its room
+            readonly Random dice = new Random(5);
+            uint ssrcs = 21;
+            public volatile int LosePercent, Lost, Shares, VideoOffers;
+            public volatile bool RefuseVideo, IgnoreShares;
+            public string RoomOf(string streamKey) { lock (rooms) return rooms[streamKey]; }
+
             public FakeDiscord()
             {
                 Session.Gateway.ForTest = Sent;
@@ -49,11 +60,12 @@ namespace Buzzcord
                 return servers.Count - 1;
             }
 
-            string Endpoint { get { return "ws://127.0.0.1:" + ((IPEndPoint)servers[Server].LocalEndpoint).Port; } }
+            public string Endpoint { get { return "ws://127.0.0.1:" + ((IPEndPoint)servers[Server].LocalEndpoint).Port; } }
 
             // The main gateway: answers a join or leave the way Discord does.
             void Sent(JObj p)
             {
+                if (Online && p.Long("op") >= 18) Task.Run(() => Stream(p.Long("op"), p.Obj("d")));
                 if (!Online || p.Long("op") != 4) return;
                 string channel = p.Obj("d").Str("channel_id");
                 if (channel == null) Leaves++; else Joins++;
@@ -70,11 +82,34 @@ namespace Buzzcord
             public void State(string channel) { Session.Inject("VOICE_STATE_UPDATE", Json.O("user_id", "100", "channel_id", channel, "guild_id", "900", "session_id", "vs1")); }
             public void SendServer() { Session.Inject("VOICE_SERVER_UPDATE", Json.O("token", "t" + ++tokens, "guild_id", "900", "endpoint", Endpoint)); }
 
+            void Stream(long op, JObj d)
+            {
+                string key = d.Str("stream_key");
+                if (op == 18) { Shares++; key = d.Str("type") + ":" + d.Str("guild_id") + ":" + d.Str("channel_id") + ":100"; }
+                if (op == 19) { Session.Inject("STREAM_DELETE", Json.O("stream_key", key, "reason", "user_requested")); return; }
+                if (op == 22 || IgnoreShares) return;
+                string room;
+                lock (rooms) if (!rooms.TryGetValue(key, out room)) rooms[key] = room = (7000 + rooms.Count).ToString();
+                Session.Inject("STREAM_CREATE", Json.O("stream_key", key, "rtc_server_id", room));
+                Session.Inject("STREAM_SERVER_UPDATE", Json.O("stream_key", key, "endpoint", Endpoint, "token", "s" + ++tokens));
+            }
+
+            // The screen share's connection breaks, with no goodbye.
+            public void DropRoom(string room) { lock (gate) foreach (var c in clients) if (c.Room == room && c.User == "100") c.Stream.Close(); }
+
+            void Relay(Client from, int op, JObj d)
+            {
+                lock (gate) foreach (var c in clients.ToArray()) if (c != from && c.Room == from.Room && c.Video != null) try { Text(c.Stream, op, d); } catch (Exception) { }
+            }
+
             void Serve(TcpClient c)
             {
+                Client me = null;
+                Stream mine = null;
                 try
                 {
                     var s = c.GetStream();
+                    mine = s;
                     var request = new StringBuilder();
                     while (!request.ToString().EndsWith("\r\n\r\n")) request.Append((char)s.ReadByte());
                     string key = null;
@@ -85,7 +120,6 @@ namespace Buzzcord
                     var reply = Encoding.ASCII.GetBytes("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n\r\n");
                     s.Write(reply, 0, reply.Length);
                     if (!Online) { c.Close(); return; }
-                    lock (gate) open = c;
                     while (!done)
                     {
                         int op;
@@ -99,18 +133,42 @@ namespace Buzzcord
                             case 0:
                                 Identifies++;
                                 LastToken = d.Str("token");
+                                me = new Client { Stream = s, User = d.Str("user_id"), Room = d.Str("server_id"), Video = d.Bool("video") ? Json.O("streams", new List<object>()) : null };
+                                lock (gate)
+                                {
+                                    me.Ssrc = ssrcs += 10;
+                                    if (me.Room == "900" && me.User == "100") open = c;
+                                    clients.Add(me);
+                                    left[d.Str("session_id") + me.Room] = me;
+                                }
+                                if (me.Video != null) { VideoOffers++; if (RefuseVideo) { Frame(s, 8, new byte[] { 0x0F, 0xAC }); return; } }
                                 Text(s, 8, Json.O("heartbeat_interval", (long)HeartbeatMs));
-                                Text(s, 2, Json.O("ssrc", 31L, "ip", "127.0.0.1", "port", (long)((IPEndPoint)udp.Client.LocalEndPoint).Port, "modes", new List<object> { VoiceConnection.Mode }));
+                                Text(s, 2, Json.O("ssrc", (long)me.Ssrc, "streams", me.Video == null ? null : new List<object> { Json.O("type", "video", "rid", "100", "quality", 100L, "ssrc", me.Ssrc + 1L, "rtx_ssrc", me.Ssrc + 2L) }, "ip", "127.0.0.1", "port", (long)((IPEndPoint)udp.Client.LocalEndPoint).Port, "modes", new List<object> { VoiceConnection.Mode }));
                                 break;
                             case 1:
                                 var secret = new List<object>();
                                 for (int i = 0; i < 32; i++) secret.Add((long)i);
                                 Text(s, 4, Json.O("mode", VoiceConnection.Mode, "secret_key", secret, "dave_protocol_version", (long)Dave));
+                                foreach (var other in Others0(me))
+                                {
+                                    Text(s, 11, Json.O("user_ids", new List<object> { other.User }));
+                                    if (other.Video != null) Text(s, 12, other.Video);
+                                }
                                 if (Others.Length > 0) Text(s, 11, Json.O("user_ids", new List<object>(Others)));
+                                break;
+                            case 12:
+                                d["user_id"] = me.User;
+                                me.Video = d;
+                                Relay(me, 12, d);
                                 break;
                             case 3: if (AckHeartbeats) Text(s, 6, Json.O("t", d.Long("t"))); break;
                             case 7:
                                 Resumes++;
+                                lock (gate)
+                                {
+                                    if (d.Str("server_id") == "900") open = c;
+                                    if (RejectResumeWith == 0 && left.TryGetValue(d.Str("session_id") + d.Str("server_id"), out me)) { me.Stream = s; clients.Add(me); }
+                                }
                                 if (RejectResumeWith != 0) { CloseWith(RejectResumeWith); return; }
                                 Text(s, 8, Json.O("heartbeat_interval", (long)HeartbeatMs));
                                 Text(s, 9, null);
@@ -119,8 +177,14 @@ namespace Buzzcord
                     }
                 }
                 catch (Exception) { }
-                finally { c.Close(); }
+                finally
+                {
+                    c.Close();
+                    lock (gate) if (me != null && me.Stream == mine) clients.Remove(me);
+                }
             }
+
+            List<Client> Others0(Client me) { lock (gate) return clients.FindAll(x => x != me && x.Room == me.Room && x.User != me.User); }
 
             static byte[] Read(Stream s, int n)
             {
@@ -169,7 +233,8 @@ namespace Buzzcord
                     {
                         var from = new IPEndPoint(IPAddress.Any, 0);
                         var p = udp.Receive(ref from);
-                        if (p.Length != 74 || p[1] != 1) continue;
+                        if (p.Length != 74 || p[1] != 1) { Pass(p, from); continue; }
+                        lock (gate) foreach (var c in clients) if (c.Ssrc == (uint)(p[4] << 24 | p[5] << 16 | p[6] << 8 | p[7])) c.At = from;
                         var reply = new byte[74];
                         reply[1] = 2; reply[3] = 70;
                         Encoding.ASCII.GetBytes("127.0.0.1").CopyTo(reply, 8);
@@ -177,6 +242,18 @@ namespace Buzzcord
                         udp.Send(reply, reply.Length, from);
                     }
                     catch (Exception) { }
+            }
+
+            // Everyone in a room has the same key here, so packets pass as they are, minus the lost ones.
+            void Pass(byte[] p, IPEndPoint from)
+            {
+                lock (gate)
+                {
+                    var me = clients.Find(x => from.Equals(x.At));
+                    if (me == null || p.Length <= 8) return;
+                    if ((p[1] & 0x7F) == VideoSender.Type && dice.Next(100) < LosePercent) { Lost++; return; }
+                    foreach (var c in clients) if (c != me && c.Room == me.Room && c.At != null) udp.Send(p, p.Length, c.At);
+                }
             }
 
             public void Dispose()
