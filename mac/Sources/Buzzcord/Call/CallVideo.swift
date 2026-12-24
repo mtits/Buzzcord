@@ -26,9 +26,11 @@ final class VideoWires: Sendable {
     func sendCamera(_ frame: [UInt8], _ time: UInt32) { now.camera?.sendPicture(frame, time) }
     func sendScreen(_ frame: [UInt8], _ time: UInt32) { now.screen?.sendPicture(frame, time) }
 
+    func receive(_ tile: VideoTile, _ frame: [UInt8], _ key: Bool, _ time: UInt32) { now.onPicture?(tile, frame, key, time) }
+
     // What a connection reports, passed on. tile is nil on the call's own, which carries cameras.
     func connect(_ v: VideoLine, _ tile: VideoTile? = nil) {
-        v.onPicture = { [weak self] u, f, key, time in self?.now.onPicture?(tile ?? .camera(String(u)), f, key, time) }
+        v.onPicture = { [weak self] u, f, key, time in self?.receive(tile ?? .camera(String(u)), f, key, time) }
         v.onKeyframeWanted = { [weak self] in self?.now.onKeyframeWanted?(tile != nil) }
         v.onBitrateWanted = { [weak self] bps in self?.now.onBitrateWanted?(tile != nil, bps) }
     }
@@ -147,7 +149,7 @@ final class CallVideo {
         let s = Share(owner, own: owner == me)
         shares.append(s)
         Log.write("call: " + (s.own ? "sharing the screen" : "watching a screen"))
-        ask(s)
+        if call.pretending { s.live = true } else { ask(s) }
         call.changed()
     }
 
@@ -300,6 +302,10 @@ extension VoiceCall {
 
     func hasCamera(_ userId: String) -> Bool { userId == session.me?.id ? cameraOn : state(of: userId)?.selfVideo ?? false }
     func hasScreen(_ userId: String) -> Bool { userId == session.me?.id ? sharing : state(of: userId)?.selfStream ?? false }
+    func isMuted(_ userId: String) -> Bool {
+        if userId == session.me?.id { return muted || deafened }
+        return state(of: userId).map { $0.selfMute || $0.mute || $0.selfDeaf || $0.deaf } ?? false
+    }
     // The share's connection is up: ours goes out, or theirs comes in.
     func isLive(_ owner: String) -> Bool { video.isLive(owner) }
     func isWatching(_ owner: String) -> Bool { video.isWatching(owner) }

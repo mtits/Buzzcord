@@ -532,6 +532,11 @@ final class ChatWindowController: AccountWindowController, NSWindowDelegate, WKN
         if VoiceManager.shared.isIn(session, channel.id) { VoiceManager.shared.leave() } else { VoiceManager.shared.join(a, channel) }
     }
 
+    @objc func videoCall(_ sender: Any?) {
+        guard let a = account else { return }
+        VoiceManager.shared.join(a, channel) { call in if !call.cameraOn { CallWindow.open(call, .camera) } }
+    }
+
     @objc func buzz(_ sender: Any?) { sendText(ChatWindowController.buzzText) }
     @objc func loadOlderMenu(_ sender: Any?) { loadOlder() }
     @objc func togglePin(_ sender: Any?) { Favorites.setPinned(session, channel.id, !Favorites.isPinned(session, channel.id)) }
@@ -557,6 +562,7 @@ final class ChatWindowController: AccountWindowController, NSWindowDelegate, WKN
         case #selector(call(_:)):
             item.title = VoiceManager.shared.isIn(session, channel.id) ? "Hang Up" : "Call"
             return channel.isPrivate
+        case #selector(videoCall(_:)): return channel.isPrivate
         case #selector(sendFile(_:)): return session.canSend(channel)
         case #selector(openSaved(_:)): return channel.isPrivate
         default: break
@@ -836,6 +842,7 @@ struct ChatView: View {
                     .help("Shake their window (if they use Buzzcord)")
                     .disabled(!session.canSend(c))
                 CallButton(chat: chat)
+                Button { chat.videoCall(nil) } label: { Label("Video", systemImage: "video.fill") }.help("Video call: joins the call and turns your camera on")
             }
             Spacer()
         }

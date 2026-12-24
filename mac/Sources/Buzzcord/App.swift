@@ -197,6 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         conv.addItem(withTitle: "Send File...", action: #selector(ChatWindowController.sendFile(_:)), keyEquivalent: "o")
         let callItem = conv.addItem(withTitle: "Call", action: #selector(ChatWindowController.call(_:)), keyEquivalent: "k")
         callItem.keyEquivalentModifierMask = [.command, .shift]
+        conv.addItem(withTitle: "Video Call", action: #selector(ChatWindowController.videoCall(_:)), keyEquivalent: "")
         conv.addItem(withTitle: "BUZZ!", action: #selector(ChatWindowController.buzz(_:)), keyEquivalent: "g")
         conv.addItem(withTitle: "Open Saved Files", action: #selector(ChatWindowController.openSaved(_:)), keyEquivalent: "")
         conv.addItem(withTitle: "Load Older Messages", action: #selector(ChatWindowController.loadOlderMenu(_:)), keyEquivalent: "")

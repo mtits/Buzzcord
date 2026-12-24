@@ -224,7 +224,7 @@ final class VideoLine: @unchecked Sendable {
         if timer != nil { return }
         let t = DispatchSource.makeTimerSource(queue: line.q)
         t.schedule(deadline: .now(), repeating: .milliseconds(15), leeway: .milliseconds(3))
-        t.setEventHandler { [weak self] in self?.tick(Date()) }
+        t.setEventHandler { [weak line] in line?.video?.tick(Date()) }
         timer = t
         t.resume()
     }

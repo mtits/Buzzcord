@@ -42,6 +42,8 @@ final class VoiceManager: ObservableObject {
         if current === call { current = nil }
     }
 
+    func pretend(_ call: VoiceCall) { current = call }
+
     static func micAllowed() async -> Bool {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized: return true
@@ -102,11 +104,11 @@ final class VoiceCall: ObservableObject {
 
     var guildId: String? { channel.guildId }
     var connected: Bool { ready && !ended }
-    var encrypted: Bool { conn.map { $0.dave.protocolVersion > 0 && $0.dave.established } ?? false }
+    var encrypted: Bool { pretending || conn.map { $0.dave.protocolVersion > 0 && $0.dave.established } == true }
     // Connected, but the end-to-end group isn't set up yet: no one can hear anyone until it is.
     // Alone in the call there's nothing to set up: Discord makes the group when a second person joins.
     var securing: Bool { connected && participants.count > 1 && (conn.map { $0.dave.protocolVersion > 0 && !$0.dave.established } ?? false) }
-    var privacyCode: String? { conn?.dave.privacyCode }
+    var privacyCode: String? { pretendCode ?? conn?.dave.privacyCode }
 
     var title: String {
         if channel.isPrivate { return "Call with " + session.title(channel) }
@@ -178,6 +180,18 @@ final class VoiceCall: ObservableObject {
     }
 
     func changed() { tick += 1 }
+
+    // The demo's call: it looks connected and reaches nobody.
+    private var pretendCode: String?
+    var pretending: Bool { pretendCode != nil }
+
+    func pretend(_ code: String, talking: Set<UInt64>) {
+        pretendCode = code
+        speaking = talking
+        ready = true
+        state = "Voice connected"
+        pingMs = 24
+    }
 
     private func use(_ c: VoiceConnection?) {
         conn?.stop()
