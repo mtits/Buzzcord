@@ -28,7 +28,12 @@ namespace Buzzcord
 
         readonly OpusEncoder encoder;
         readonly Dictionary<ulong, PlaybackStream> streams = new Dictionary<ulong, PlaybackStream>();
+        public event Action<string> DevicesChanged;         // what's wrong with the mic or speakers, or null (any thread)
+
+        readonly object devices = new object();
         WaveDevice input, output;
+        string inputName, outputName, problem;
+        Timer watch;
         bool transmitting;
         DateTime hangUntil;
         int silenceToSend;
@@ -43,11 +48,35 @@ namespace Buzzcord
             encoder.SignalType = OpusSignal.OPUS_SIGNAL_VOICE;
         }
 
-        public void Start(int inputDevice = -1, int outputDevice = -1)
+        // Opens the mic and speakers and looks after them: a headset unplugged mid-call, a mic that
+        // wasn't there yet or a driver that stops gets opened again. One failing doesn't stop the other.
+        public void Start(string inputDevice, string outputDevice)
         {
-            input = WaveDevice.OpenInput(inputDevice, OnCaptured);
-            output = WaveDevice.OpenOutput(outputDevice, Mix);
+            Dispose();
+            lock (devices)
+            {
+                inputName = inputDevice;
+                outputName = outputDevice;
+                OpenDevices();
+                watch = new Timer(x => { lock (devices) if (watch != null) OpenDevices(); }, null, 2000, 2000);
+            }
         }
+
+        void OpenDevices()
+        {
+            string wrong = null;
+            if (input != null && input.Dead) { Program.Log("audio: the microphone stopped; opening it again"); input.Dispose(); input = null; }
+            if (output != null && output.Dead) { Program.Log("audio: the speakers stopped; opening them again"); output.Dispose(); output = null; }
+            try { if (input == null) input = WaveDevice.OpenInput(DeviceIndex(true, inputName), OnCaptured); }
+            catch (Exception ex) { wrong = "No microphone: others can't hear you"; Report(ex); }
+            try { if (output == null) output = WaveDevice.OpenOutput(DeviceIndex(false, outputName), Mix); }
+            catch (Exception ex) { wrong = "No speakers: you can't hear anyone"; Report(ex); }
+            if (wrong == problem) return;
+            problem = wrong;
+            if (DevicesChanged != null) DevicesChanged(wrong);
+        }
+
+        void Report(Exception ex) { if (problem == null) Program.Log("audio: " + ex.Message); }
 
         // Just the mic, for the settings window's level meter.
         public void StartInput(int inputDevice) { input = WaveDevice.OpenInput(inputDevice, OnCaptured); }
@@ -62,9 +91,14 @@ namespace Buzzcord
 
         public void Dispose()
         {
-            if (input != null) input.Dispose();
-            if (output != null) output.Dispose();
-            input = output = null;
+            lock (devices)
+            {
+                if (watch != null) watch.Dispose();
+                watch = null;
+                if (input != null) input.Dispose();
+                if (output != null) output.Dispose();
+                input = output = null;
+            }
         }
 
         public static List<string> InputDevices() { return WaveDevice.Names(true); }
@@ -271,6 +305,10 @@ namespace Buzzcord
         readonly int bytes;
         readonly Thread thread;
         volatile bool stopping;
+        int lastBuffer = Environment.TickCount;
+
+        // Buffers come round every 20 ms while the device works.
+        public bool Dead { get { return unchecked(Environment.TickCount - Thread.VolatileRead(ref lastBuffer)) > 3000; } }
         readonly Action<short[]> onCaptured;
         readonly Func<short[]> fill;
         static readonly int HeaderSize = Marshal.SizeOf(typeof(WaveHeader));
@@ -349,6 +387,7 @@ namespace Buzzcord
                     if (stopping) return;
                     var h = (WaveHeader)Marshal.PtrToStructure(hdr, typeof(WaveHeader));
                     if ((h.Flags & WhdrDone) == 0) continue;
+                    Thread.VolatileWrite(ref lastBuffer, Environment.TickCount);
                     try
                     {
                         if (isInput)

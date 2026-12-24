@@ -205,14 +205,14 @@ function setTheme(css){document.getElementById('theme').textContent=css;}
             return emoji.Str("id") != null ? emoji.Str("name") + ":" + emoji.Str("id") : emoji.Str("name") ?? "";
         }
 
-        static bool CanManage(Session s, JObj m)
+        internal static bool CanManage(Session s, JObj m)
         {
             var c = s.FindChannel(m.Str("channel_id"));
             var g = s.GuildOf(c);
             return g != null && (g.PermissionsIn(c, s.Me.Id) & Guild.ManageMessages) != 0;
         }
 
-        static string SystemText(Session s, JObj m, int type)
+        internal static string SystemText(Session s, JObj m, int type)
         {
             var author = m.Obj("author");
             string who = author != null ? s.NameOf(author.Str("id")) : "Someone";
@@ -240,7 +240,7 @@ function setTheme(css){document.getElementById('theme').textContent=css;}
             return bytes + " B";
         }
 
-        static void Fit(long w, long h, int maxW, int maxH, out int ow, out int oh)
+        internal static void Fit(long w, long h, int maxW, int maxH, out int ow, out int oh)
         {
             if (w <= 0 || h <= 0) { ow = maxW; oh = maxH; return; }
             double k = Math.Min(1.0, Math.Min((double)maxW / w, (double)maxH / h));
@@ -248,7 +248,7 @@ function setTheme(css){document.getElementById('theme').textContent=css;}
             oh = Math.Max(1, (int)(h * k));
         }
 
-        static string WithQuery(string url, string q)
+        internal static string WithQuery(string url, string q)
         {
             return url + (url.Contains("?") ? "&" : "?") + q;
         }
@@ -367,7 +367,9 @@ function setTheme(css){document.getElementById('theme').textContent=css;}
         static readonly Regex Strike = new Regex(@"~~(.+?)~~", RegexOptions.Compiled | RegexOptions.Singleline);
         static readonly Regex Spoiler = new Regex(@"\|\|(.+?)\|\|", RegexOptions.Compiled | RegexOptions.Singleline);
 
-        public static string Content(Session s, string text)
+        // modern: for the modern layout's page, whose browser draws emoji in colour by itself and
+        // opens the channels it's told about.
+        public static string Content(Session s, string text, bool modern = false)
         {
             var slots = new List<string>();
             Func<string, string> hold = html => { slots.Add(html); return "\u0001" + (slots.Count - 1) + "\u0002"; };
@@ -376,7 +378,7 @@ function setTheme(css){document.getElementById('theme').textContent=css;}
             text = InlineCode.Replace(text, m => hold("<code>" + E(m.Groups[1].Value) + "</code>"));
             // Color emoji as pictures (IE draws them in black and white); emoji-only messages are big.
             int px = Emoji.OnlyEmoji(text) ? 44 : 20;
-            text = Emoji.ReplaceAll(text, e => { string img = EmojiImg(e, px); return img != null ? hold(img) : e; });
+            if (!modern) text = Emoji.ReplaceAll(text, e => { string img = EmojiImg(e, px); return img != null ? hold(img) : e; });
             text = E(text);
 
             text = UserMention.Replace(text, m => hold("<a class=\"mention\" href=\"" + AppLink("profile", m.Groups[1].Value) + "\">@" + E(s.NameOf(m.Groups[1].Value)) + "</a>"));
@@ -384,7 +386,8 @@ function setTheme(css){document.getElementById('theme').textContent=css;}
             text = ChannelMention.Replace(text, m =>
             {
                 var c = s.FindChannel(m.Groups[1].Value);
-                return hold("<span class=\"mention\">#" + E(c != null ? c.Name ?? s.ChannelTitle(c) : "channel") + "</span>");
+                string label = "#" + E(c != null ? c.Name ?? s.ChannelTitle(c) : "channel");
+                return hold(modern && c != null ? "<a class=\"mention\" href=\"" + AppLink("channel", c.Id) + "\">" + label + "</a>" : "<span class=\"mention\">" + label + "</span>");
             });
             text = CustomEmoji.Replace(text, m => hold("<img class=\"e\" src=\"https://cdn.discordapp.com/emojis/" + m.Groups[3].Value
                 + (m.Groups[1].Value == "a" ? ".gif" : ".png") + "?size=48\" alt=\":" + m.Groups[2].Value + ":\" title=\":" + m.Groups[2].Value + ":\">"));
@@ -435,6 +438,24 @@ function setTheme(css){document.getElementById('theme').textContent=css;}
             for (int pass = 0; pass < 3 && text.IndexOf('\u0001') >= 0; pass++)
                 text = Regex.Replace(text, "\u0001(\\d+)\u0002", m => slots[int.Parse(m.Groups[1].Value)]);
             return text;
+        }
+
+        static readonly Regex Marks = new Regex(@"\*\*|__|~~|```|`", RegexOptions.Compiled);
+
+        // A message as one line of plain text, for chat lists: names instead of mention codes, no
+        // formatting marks, spoilers covered.
+        public static string PlainText(Session s, string text)
+        {
+            text = Spoiler.Replace(E(text), "\u2588\u2588\u2588");
+            text = UserMention.Replace(text, m => E("@" + s.NameOf(m.Groups[1].Value)));
+            text = RoleMention.Replace(text, "@role");
+            text = ChannelMention.Replace(text, m =>
+            {
+                var c = s.FindChannel(m.Groups[1].Value);
+                return E("#" + (c != null ? c.Name ?? s.ChannelTitle(c) : "channel"));
+            });
+            text = CustomEmoji.Replace(text, ":$2:");
+            return Regex.Replace(WebUtility.HtmlDecode(Marks.Replace(text, "")), @"\s+", " ").Trim();
         }
 
         static string Relative(DateTime t)

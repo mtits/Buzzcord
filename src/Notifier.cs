@@ -176,6 +176,15 @@ namespace Buzzcord
 
         public static List<string> Pinned(Session s) { return Load("Pinned." + s.TokenKey); }
         public static bool IsPinned(Session s, string channelId) { return Pinned(s).Contains(channelId); }
+
+        // Servers share the list with chats, as "g<id>": an old server's first channel has the server's own id.
+        public static bool IsServerPinned(Session s, string guildId) { return IsPinned(s, "g" + guildId); }
+        public static void SetServerPinned(Session s, string guildId, bool on) { SetPinned(s, "g" + guildId, on); }
+        public static Guild PinnedServer(Session s, string pin)
+        {
+            Guild g;
+            return pin.StartsWith("g") && s.Guilds.TryGetValue(pin.Substring(1), out g) ? g : null;
+        }
         public static bool IsFollowed(Session s, string channelId) { return Load("Follow." + s.TokenKey).Contains(channelId); }
 
         public static void SetPinned(Session s, string channelId, bool on)

@@ -113,6 +113,14 @@ namespace Buzzcord
                     catch (Exception ex) { MessageBox.Show(this, ex.Message, "Buzzcord"); }
                 };
                 tools.Items.Add(callButton);
+                var videoButton = new ToolStripButton("Video") { ToolTipText = "Video call: joins the call and turns your camera on" };
+                videoButton.Click += async (o, e) =>
+                {
+                    try { await VoiceManager.Join(s, channel); }
+                    catch (Exception ex) { MessageBox.Show(this, ex.Message, "Buzzcord"); return; }
+                    if (VoiceManager.IsIn(s, channel.Id) && !VoiceManager.Current.CameraOn) CallWindow.Open(VoiceManager.Current, "camera");
+                };
+                tools.Items.Add(videoButton);
                 Action callChanged = () => { if (!IsDisposed) UpdateCallButton(); };
                 Action<string> channelCall = cid => { if (cid == channel.Id && !IsDisposed) UpdateCallButton(); };
                 VoiceManager.Changed += callChanged;

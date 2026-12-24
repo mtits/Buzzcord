@@ -1,4 +1,11 @@
-# Buzzcord voice: plan (voice only, no video)
+# Buzzcord voice: plan
+
+**Video and screen sharing (2026-12-24, Windows):** added after this plan, which says below that they're out of scope.
+- `ui\call.html` (the call window's page, in WebView2) films, encodes and decodes H.264 with WebCodecs. C# does everything else, so there are still no native DLLs.
+- `src\Voice\H264.cs`: finds the parts of a picture, which bytes DAVE leaves readable, and the SPS rewrite that keeps other apps from breaking the seal.
+- `src\Voice\Video.cs`: RTP packets, reordering, NACK and RTX repair, keyframe requests, bitrate.
+- `src\Voice\CallVideo.cs`: the camera on the call's own connection, and one more connection for each screen share (Discord calls them streams: gateway ops 18, 19, 20 and 22).
+- Tested against a fake server with packet loss, resumes, new sessions and dropped shares, and with Edge's pretend camera and screen in the real window (`build.ps1 -Ui`). **Not yet tested with Discord's own servers and apps.**
 
 **Status (2026-11-01):** phases 0–3 are done and pass all their self-tests:
 - the official MLS test vectors in `testdata\mls`;

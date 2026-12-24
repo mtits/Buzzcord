@@ -275,6 +275,7 @@ namespace Buzzcord
         {
             VoiceManager.OpenDevices = false;
             var s = FakeSession();
+            s.Gateway.ForTest = p => { };
             var lounge = s.Guilds["900"].Channels["914"];
             using (var server = new FakeVoiceServer())
             {
@@ -290,12 +291,19 @@ namespace Buzzcord
                 server.Expect(1);
                 var key = new List<object>();
                 for (int i = 0; i < 32; i++) key.Add((long)i);
-                server.SendJson(4, Json.O("mode", VoiceConnection.Mode, "secret_key", key, "dave_protocol_version", 0L));
+                server.SendJson(4, Json.O("mode", VoiceConnection.Mode, "secret_key", key, "dave_protocol_version", 1L));
                 Assert(join.Wait(5000), "join never finished");
                 var call = VoiceManager.Current;
                 for (int i = 0; i < 100 && !call.Connected; i++) Thread.Sleep(50);
                 Assert(call.Connected && call.State == "Voice connected", "not connected: " + call.State);
                 Assert(call.Participants.Contains("100") && call.Participants.Contains("200"), "participants: " + string.Join(",", call.Participants));
+                // Keys need a second person: with others there it's "securing", alone it's just connected.
+                Assert(call.Securing, "others are here and there are no keys yet, but it doesn't say so");
+                var others = call.Participants.FindAll(id => id != "100");
+                foreach (var id in others) s.Inject("VOICE_STATE_UPDATE", Json.O("user_id", id, "channel_id", null, "guild_id", "900", "session_id", "x" + id));
+                Assert(!call.Securing, "says it's securing a call with nobody else in it");
+                foreach (var id in others) s.Inject("VOICE_STATE_UPDATE", Json.O("user_id", id, "channel_id", "914", "guild_id", "900", "session_id", "x" + id));
+                Assert(call.Securing, "someone joined and there are no keys yet, but it doesn't say so");
                 server.SendJson(5, Json.O("user_id", "200", "ssrc", 99L, "speaking", 1L));
                 for (int i = 0; i < 100 && !call.IsSpeaking("200"); i++) Thread.Sleep(50);
                 Assert(call.IsSpeaking("200"), "speaking indicator");
@@ -315,7 +323,7 @@ namespace Buzzcord
             const ulong me = 1001, friend = 42, channel = 555;
             var key = Mls.Random(32);
             using (var server = new FakeVoiceServer())
-            using (var conn = new VoiceConnection("ws://127.0.0.1:" + server.WsPort, "999", me, channel, "sess", "tok"))
+            using (var conn = new VoiceConnection("ws://127.0.0.1:" + server.WsPort, "999", me, channel, "sess", "tok", "video"))
             using (var transport = new AesGcm(key))
             {
                 var ready = new ManualResetEvent(false);
@@ -330,7 +338,8 @@ namespace Buzzcord
                 var identify = server.Expect(0);
                 Assert(identify.Str("server_id") == "999" && identify.Str("user_id") == "1001" && identify.Long("max_dave_protocol_version") == 1, "identify: " + Json.Write(identify));
                 server.SendJson(8, Json.O("heartbeat_interval", 30000L));
-                server.SendJson(2, Json.O("ssrc", 777L, "ip", "127.0.0.1", "port", (long)server.UdpPort, "modes", new List<object> { VoiceConnection.Mode }));
+                Assert(identify.Bool("video") && identify.Objs("streams") != null, "video not offered: " + Json.Write(identify));
+                server.SendJson(2, Json.O("ssrc", 777L, "streams", new List<object> { Json.O("type", "video", "rid", "100", "quality", 100L, "ssrc", 778L, "rtx_ssrc", 779L) }, "ip", "127.0.0.1", "port", (long)server.UdpPort, "modes", new List<object> { VoiceConnection.Mode }));
                 var select = server.Expect(1);
                 var data = select.Obj("data");
                 Assert(select.Str("protocol") == "udp" && data.Str("address") == "127.0.0.1" && data.Long("port") == server.ClientPort && data.Str("mode") == VoiceConnection.Mode, "select protocol: " + Json.Write(select));
@@ -350,6 +359,7 @@ namespace Buzzcord
                 Assert(DaveSession.FromBigEndian(kpMine.LeafNode.Credential.Identity) == me, "key package identity");
 
                 // Before the group exists, audio goes out with transport encryption only.
+                Assert(server.Expect(12).Long("video_ssrc") == 0 && server.Expect(5).Long("speaking") == 0, "the video state has to be sent before any media");
                 conn.SetSpeaking(true);
                 var sp = server.Expect(5);
                 Assert(sp.Long("speaking") == 1 && sp.Long("ssrc") == 777, "speaking: " + Json.Write(sp));
@@ -390,6 +400,26 @@ namespace Buzzcord
                 Assert(packet != null, "audio never became DAVE-encrypted");
                 var heard = hearMe.Decrypt(DaveFrame.Parse(packet), packet, DateTime.UtcNow);
                 Assert(heard != null && Bytes.Equal(heard, secret), "friend couldn't decrypt our audio");
+
+                // Our camera: announced, encrypted for the friend, and readable to them only.
+                conn.StartVideo(1280, 720, 30, 2500000);
+                var cam = server.Expect(12);
+                Assert(cam.Long("video_ssrc") == 778 && Json.Write(cam).Contains("\"active\":true"), "camera not announced: " + Json.Write(cam));
+                var picture = FakePicture(true, 5000, 3);
+                conn.SendPicture(picture, 90000);
+                var watcher = new VideoReceiver(me, 778);
+                byte[] seen = null;
+                watcher.Decrypt = f => { Assert(!Contains(f, Bytes.Slice(picture, picture.Length - 40, 40)), "the camera went out readable"); return hearMe.Decrypt(DaveFrame.Parse(f), f, DateTime.UtcNow); };
+                watcher.Picture = (f, isKey, time) => seen = f;
+                for (int i = 0; i < 40 && seen == null; i++)
+                {
+                    var p = server.ExpectAudio();
+                    if ((p[1] & 0x7F) != VideoSender.Type) continue;
+                    var body = VoiceConnection.OpenRtp(transport, p, out seq, out ssrc);
+                    Assert(body != null && ssrc == 778, "video packet");
+                    watcher.Add(new RtpPacket { Seq = seq, Ssrc = ssrc, Marker = p[1] > 127, Timestamp = 90000, Payload = body }, DateTime.UtcNow);
+                }
+                Assert(seen != null && Bytes.Equal(seen, picture), "the friend can't see our camera");
 
                 // And we hear them.
                 server.SendJson(5, Json.O("user_id", friend.ToString(), "ssrc", 4242L, "speaking", 1L));

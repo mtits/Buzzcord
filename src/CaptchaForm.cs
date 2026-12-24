@@ -20,6 +20,16 @@ namespace Buzzcord
         static readonly SemaphoreSlim one = new SemaphoreSlim(1, 1);
         static bool loaderSet;
 
+        // WebView2Loader.dll ships next to Buzzcord.exe in bin\. WebView2 takes this only once per
+        // run, and the modern layout's window needs it too.
+        internal static void UseLoader()
+        {
+            Native.FreeEdge();
+            if (loaderSet) return;
+            CoreWebView2Environment.SetLoaderDllFolderPath(Shortcuts.BinDir);
+            loaderSet = true;
+        }
+
         readonly JObj challenge;
         readonly TaskCompletionSource<string> result = new TaskCompletionSource<string>();
         readonly WebView2 view = new WebView2 { Dock = DockStyle.Fill };
@@ -85,12 +95,7 @@ namespace Buzzcord
         {
             try
             {
-                if (!loaderSet)
-                {
-                    // WebView2Loader.dll ships next to Buzzcord.exe in bin\.
-                    CoreWebView2Environment.SetLoaderDllFolderPath(Shortcuts.BinDir);
-                    loaderSet = true;
-                }
+                UseLoader();
                 var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Settings.Folder, "WebView2"));
                 await view.EnsureCoreWebView2Async(env);
                 var core = view.CoreWebView2;

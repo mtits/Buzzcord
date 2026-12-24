@@ -31,6 +31,12 @@ $common = @('/nologo', '/target:winexe', '/platform:anycpu', '/optimize+', '/cod
             "/reference:$(Join-Path $root 'lib\Concentus.dll')", '/reference:System.Runtime.dll',
             "/win32manifest:$(Join-Path $root 'src\app.manifest')")
 
+# The modern layout's page (ui\) lives inside the exe too, so the updater needs nothing new.
+# dev.html and dev-mock.js are only for trying the page in a browser.
+foreach ($f in Get-ChildItem (Join-Path $root 'ui') -File | Where-Object { $_.Name -notlike 'dev*' }) {
+    $common += "/resource:$($f.FullName),Buzzcord.ui.$($f.Name)"
+}
+
 function Compile($out, $extra) {
     & $csc @common @extra "/out:$out" @sources
     if ($LASTEXITCODE -ne 0) { throw "Compile failed ($LASTEXITCODE)" }
@@ -81,7 +87,14 @@ if ($Test -or $Live -or $Ui) {
     if ($Ui) { $a += @('--ui', (Join-Path $bin $uiName)) }
     if ($Dpi) { $a += '--dpi' }
     if ($TextSize) { $a += @('--text', "$TextSize") }   # Options > Text size, in percent
-    $code = Invoke-Exe $exe $a
+    # The exe itself where Windows allows it, as people run it; inside PowerShell it can't share a screen.
+    try {
+        $p = Start-Process $exe -ArgumentList ($a | ForEach-Object { if ($_ -match ' ') { "`"$_`"" } else { $_ } }) -PassThru
+        [void]$p.Handle   # or ExitCode stays empty
+        $p.WaitForExit()
+        $code = $p.ExitCode
+    }
+    catch { $code = Invoke-Exe $exe $a }
     Get-Content $report
     if ($code -ne 0) { throw 'Self-test failed' }
 }

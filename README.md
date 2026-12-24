@@ -2,7 +2,7 @@
 
 **A lightweight, old-school messenger for Discord.** Buddy list, IM windows, BUZZ!, smileys and the
 yellow-and-purple look of the classic messengers, with plain Windows controls instead of a 400 MB
-browser. Several accounts at once, rich presence on all of them, and voice calls.
+browser. Several accounts at once, rich presence on all of them, voice and video calls.
 
 <p align="center">
   <img src="assets/screens/buddylist.png" alt="Buzzcord buddy list" width="300">
@@ -21,7 +21,7 @@ browser. Several accounts at once, rich presence on all of them, and voice calls
 **[app.marcturtal.com/buzzcord](https://app.marcturtal.com/buzzcord/)**.
 
 - Windows 10 or 11, 64-bit. Nothing to install: .NET Framework 4.8 is already part of Windows.
-- The captcha window uses Microsoft Edge WebView2, which comes with Windows 11 (on Windows 10 it arrives with Microsoft Edge).
+- The captcha window and the modern layout use Microsoft Edge WebView2, which comes with Windows 11 (on Windows 10 it arrives with Microsoft Edge).
 - **Buzzcord isn't code-signed yet** (it's a free hobby project, and certificates are expensive; free
   signing for open-source projects has been applied for). So Windows shows "Windows protected your PC" the
   first time: click **More info**, then **Run anyway**.
@@ -55,6 +55,7 @@ and `mac/PARITY.md` compares the two.
 
 - Captchas: when Discord asks for one (adding friends, messaging someone new...), Buzzcord shows it in a small window and sends the request once it's solved. That window uses Edge WebView2 (built into Windows 11); Microsoft's WebView2 libraries are in `lib\` and get copied next to the exe.
 
+- Two layouts: the classic buddy list with a window per chat, or a modern one with everything in one window (accounts, chats, servers and the conversation side by side, messages in bubbles). Options > Switch to the modern layout, and Settings > Look to switch back. Accounts and settings are shared, and nothing restarts.
 - Themes: Options > Theme (Match Windows, the default; Light, the classic look; or Dark). Windows switches live, title bars included.
 - Favorites: right-click any chat or server channel > Pin to Favorites. "Notify me about every message" follows a channel (a dot marks followed ones).
 - Mentions & notifications (bottom toolbar or Ctrl+M): Discord's own mentions inbox, plus a saved history of every alert Buzzcord showed (messages, mentions, friend requests, sign-ins, followed channels). Both read like a chat, newest at the bottom; "Show older mentions" at the top loads more above. Clicking a tray notification opens its chat.
@@ -74,17 +75,20 @@ and `mac/PARITY.md` compares the two.
 - Color emoji everywhere: in messages (emoji-only messages show big, like Discord), reactions and the smiley picker.
 - Updates itself: it checks GitHub for a new release when it starts and every 6 hours, downloads it in the background, checks it against the release's SHA-256, and installs it when you restart (or the next time Buzzcord starts). Old files are cleaned up. Options > Update Buzzcord automatically; Help > Check for updates.
 - Help > Donate (PayPal, GCash or bank transfer) and About.
-- Voice calls (no video):
+- Voice and video calls:
   - **Server voice channels** appear in the buddy list with the people in them. Double-click one to join; whoever's talking is outlined in green.
   - **DMs and group chats:** the Call button in the chat window rings them. Incoming calls pop up a ringing window with Answer and Ignore, and missed calls go into the notification history.
   - **The voice bar** at the bottom of the buddy list shows who's there, with Mute, Deafen and Leave. Right-click someone to change their volume.
   - **Options > Voice settings:** devices, voice activity (sensitivity with a live mic meter) or push-to-talk, mic volume, and "join muted". Push-to-talk only reads the key's state, with no keyboard hook.
+  - **Video:** Camera and Share screen on the voice bar, or Video in a chat. The call window shows everyone's cameras and shared screens; click one to make it big, double-click for full screen. Closing the window turns your camera and share off and leaves you in the call.
+  - **Screen sharing** goes up to 1080p with Nitro or on a level 2 server, else 720p, both at 30 frames a second. The sound of your PC isn't shared.
+  - **It comes back by itself** after a dropped connection, a moved voice server or an internet outage of up to five minutes, with your camera and screen share.
   - **One call at a time** across all accounts.
   - **Encryption:** calls are end-to-end encrypted with Discord's DAVE protocol (MLS). The lock icon on the voice bar shows the voice privacy code, which matches the one in the official app. The code is in `src\Voice\`, checked against the MLS working group's test vectors in `testdata\mls`.
   - **Audio:** Opus comes from Concentus (`lib\Concentus.dll`, Opus license), loaded from memory.
   - **No echo cancellation yet**, so use headphones.
 
-Not included: video calls and screen share, threads and forum channels, Nitro extras.
+Not included: threads and forum channels, Nitro extras.
 
 ## Privacy and safety
 
@@ -128,6 +132,7 @@ It builds with the C# compiler that's part of Windows (.NET Framework 4.8): no S
 
 - `-Test` runs the offline self-test, and `-Live` adds checks against Discord that don't sign in (gateway handshake, QR login code).
 - `-Ui` renders the windows with made-up data into `bin\ui\*.png`.
+- The modern layout's page is in `ui\` and is built into the exe. To try it in a browser with made-up data, serve the repository folder (`python -m http.server`) and open `ui/dev.html`.
 - `-Sign` code-signs the exe (see [SIGNING.md](SIGNING.md)), and `-Package` makes the release zip in `dist\`.
 
 An unsigned build is blocked by Smart App Control, so `run.ps1` runs it inside PowerShell instead:
@@ -135,6 +140,8 @@ An unsigned build is blocked by Smart App Control, so `run.ps1` runs it inside P
 ```
 powershell -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File run.ps1
 ```
+
+Sharing your screen doesn't work in a copy started this way; the rest of a call does.
 
 The log is `%APPDATA%\Buzzcord\buzzcord.log`.
 

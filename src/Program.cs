@@ -168,6 +168,10 @@ namespace Buzzcord
         // The running app (the last one made, in the self-test), for Ctrl+K from any window.
         public static AppContext Current { get; private set; }
 
+        // The modern layout's one window for every account; null in the classic layout. The buddy
+        // lists then stay hidden and keep doing alerts, auto-save and calls.
+        public ModernForm Modern { get; private set; }
+
         public int WindowCount { get { return windows.Count; } }
         public List<BuddyListForm> Windows { get { return windows; } }
 
@@ -187,6 +191,8 @@ namespace Buzzcord
             PresenceManager.Instance.Detector.Enabled = Settings.GetBool("DetectGames", true);
 
             Theme.Init();
+            Icons.ModernIcon = ModernForm.Chosen;
+            Theme.Changed += FreshIcons;
             Notifier.App = this;
             tray.Icon = Icons.AppIcon(SystemInformation.SmallIconSize.Width);   // 24 px at 150%, drawn sharp
             tray.Text = "Buzzcord";
@@ -208,7 +214,7 @@ namespace Buzzcord
                 }
                 menu.Items.Add(new ToolStripSeparator());
                 var hk = GlobalHotkey.Saved;
-                menu.Items.Add(new ToolStripMenuItem("Show buddy lists", null, (a, b) => ShowAll()) { ShortcutKeyDisplayString = hk != null ? hk.ToString() : null });
+                menu.Items.Add(new ToolStripMenuItem(Modern != null ? "Open Buzzcord" : "Show buddy lists", null, (a, b) => ShowAll()) { ShortcutKeyDisplayString = hk != null ? hk.ToString() : null });
                 int unread = 0;
                 foreach (var w in windows) unread += w.UnreadCount();
                 menu.Items.Add(new ToolStripMenuItem("Unread messages" + (unread > 0 ? " (" + unread + ")" : ""), null, (a, b) => UnreadForm.Open(this))
@@ -254,6 +260,7 @@ namespace Buzzcord
                 BalloonAction(6000, "Buzzcord is up to date", "Updated to " + Program.Version + ". Click to see what's new.", () => Program.OpenUrl(Updater.ReleasesUrl + "/tag/v" + Program.Version));   // "latest" may be a Mac-only release
             }
 
+            if (ModernForm.Chosen) Modern = new ModernForm(this);
             Start(background);
         }
 
@@ -277,9 +284,48 @@ namespace Buzzcord
             PresenceManager.Instance.Sessions.Add(session);
             var w = new BuddyListForm(session, this);
             windows.Add(w);
+            if (Modern != null) Modern.Attach(w);
             session.Start();
-            if (show) w.Show();
+            if (show) ShowWindow(w);
             return w;
+        }
+
+        // The windows' and the tray's icon in the current look.
+        void FreshIcons()
+        {
+            Icons.Refresh();
+            foreach (var w in windows) w.Icon = Icons.AppIcon(32);
+            lastUnread = -1;
+            UpdateBadge();
+        }
+
+        // Swaps the layout while running: same accounts, same connections.
+        public void SetLayout(bool modern)
+        {
+            if (modern == (Modern != null)) return;
+            Settings.Set("Layout", modern ? "modern" : "classic");
+            Settings.Save();
+            Icons.ModernIcon = modern;
+            if (modern)
+            {
+                Modern = new ModernForm(this);
+                foreach (var w in windows)
+                {
+                    w.CloseChats();
+                    w.Hide();
+                    Modern.Attach(w);
+                }
+                Modern.ShowWindow();
+            }
+            else
+            {
+                var old = Modern;
+                Modern = null;
+                foreach (var w in windows) ShowWindow(w);
+                old.Exiting = true;
+                old.Close();
+            }
+            FreshIcons();
         }
 
         public bool AddAccount()
@@ -310,6 +356,7 @@ namespace Buzzcord
             w.Session.Stop();
             PresenceManager.Instance.Sessions.Remove(w.Session);
             windows.Remove(w);
+            if (Modern != null) Modern.Detach(w);
             PersistAccounts();
             w.Exiting = true;
             w.Close();
@@ -339,6 +386,11 @@ namespace Buzzcord
                 w.Exiting = true;
                 w.Close();
             }
+            if (Modern != null)
+            {
+                Modern.Exiting = true;
+                Modern.Close();
+            }
             rpc.Stop();
             AutoAway.Stop();
             if (GlobalHotkey.Instance != null) GlobalHotkey.Instance.Dispose();
@@ -351,11 +403,13 @@ namespace Buzzcord
         // Every buddy list to the front: tray double-click and the global shortcut.
         public void ShowAll()
         {
-            foreach (var w in windows) ShowWindow(w);
+            if (Modern != null) Modern.ShowWindow();
+            else foreach (var w in windows) ShowWindow(w);
         }
 
-        static void ShowWindow(BuddyListForm w)
+        void ShowWindow(BuddyListForm w)
         {
+            if (Modern != null) { Modern.ShowAccount(w.Session); return; }
             w.Show();
             if (w.WindowState == FormWindowState.Minimized) w.WindowState = FormWindowState.Normal;
             w.Activate();
@@ -365,7 +419,7 @@ namespace Buzzcord
         {
             if (hinted) return;
             hinted = true;
-            tray.ShowBalloonTip(4000, "Buzzcord is still running", "You're still signed in. Double-click the tray icon to bring your buddy list back; right-click it to exit.", ToolTipIcon.Info);
+            tray.ShowBalloonTip(4000, "Buzzcord is still running", "You're still signed in. Double-click the tray icon to bring it back; right-click it to exit.", ToolTipIcon.Info);
         }
 
         // What the last balloon was about, so clicking it opens that chat (or profile).
@@ -499,6 +553,7 @@ namespace Buzzcord
                 total += n;
                 w.SetTaskbarBadge(n);
             }
+            if (Modern != null) Modern.SetBadge(total);
             if (total == lastUnread) return;
             lastUnread = total;
             var old = tray.Icon;
