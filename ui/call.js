@@ -47,9 +47,12 @@ async function toggleScreen() {
   if (toggleScreen.busy) return;
   if (!C.maxScreen) return toast('Sharing your screen needs Buzzcord.exe itself. This copy was started by run.ps1.');
   toggleScreen.busy = true;
-  try { begin('s', await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30, max: 30 } }, audio: false })); }
+  try {
+    await host('picking', true);
+    begin('s', await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30, max: 30 } }, audio: false }));
+  }
   catch (e) { if (e.name !== 'NotAllowedError') toast('The screen can’t be shared: ' + e.message); }   // not allowed: they pressed Cancel
-  finally { toggleScreen.busy = false; }
+  finally { toggleScreen.busy = false; quiet(host('picking', false)); }
 }
 async function cameraMenu(ev) {
   const at = { clientX: ev.clientX, clientY: ev.clientY, target: ev.target, preventDefault() { }, stopPropagation() { } };

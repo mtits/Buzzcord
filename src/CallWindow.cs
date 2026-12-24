@@ -208,6 +208,11 @@ namespace Buzzcord
         }
 
         // Clicks the page's button. Picking a screen needs a real click, which this counts as.
+        // Edge's screen picker belongs to this window. Its list photographs every window with the ones
+        // belonging to it, so this window's picture makes the picker photograph itself, and closing it
+        // at that moment locks Edge and Buzzcord up for good. Windows without a title aren't listed.
+        bool picking;
+
         void Do(string action)
         {
             if (!pageReady) { first = action; return; }
@@ -285,6 +290,7 @@ namespace Buzzcord
             {
                 case "ready":
                     pageReady = true;
+                    picking = false;
                     sentState = null;
                     refresh.Start();
                     SendState();
@@ -292,6 +298,10 @@ namespace Buzzcord
                     return Theme.IsDark;
                 case "camera": call.SetCamera(true, number(0), number(1)); return true;
                 case "cameraOff": call.SetCamera(false, 0, 0); return true;
+                case "picking":
+                    picking = args.Count > 0 && true.Equals(args[0]);
+                    Text = picking ? "" : call.Title;
+                    return true;
                 case "screen": call.StartSharing(number(0), number(1)); return true;
                 case "screenOff": call.StopSharing(); return true;
                 case "watch": call.Watch(text(0)); return true;
@@ -309,7 +319,7 @@ namespace Buzzcord
         void SendState()
         {
             if (!pageReady) return;
-            if (Text != call.Title) Text = call.Title;
+            if (!picking && Text != call.Title) Text = call.Title;
             string s = Json.Write(ModernModel.Call(call));
             if (s == sentState) return;
             sentState = s;

@@ -333,10 +333,12 @@ namespace Buzzcord
                 WriteFrame(client, 1, "{\"cmd\":\"SET_ACTIVITY\",\"nonce\":\"n1\",\"args\":{\"pid\":1234,\"activity\":{\"details\":\"Ranked\",\"state\":\"Lobby\",\"timestamps\":{\"start\":1700000000},\"assets\":{\"large_image\":\"https://example.com/a.png\"},\"buttons\":[{\"label\":\"Watch\",\"url\":\"https://example.com\"}]}}}");
                 var ack = ReadFrame(client);
                 Assert(ack.Str("cmd") == "SET_ACTIVITY" && ack.Str("nonce") == "n1", "no SET_ACTIVITY reply");
+                // Only ours: with no Discord running, real programs connect to the test's pipe too.
+                Func<List<JObj>> ours = () => PresenceManager.Instance.ActivitiesFor(null).FindAll(x => x.Str("application_id") == "356875221078245376");
                 List<JObj> acts = null;
                 for (int i = 0; i < 50; i++)
                 {
-                    acts = PresenceManager.Instance.ActivitiesFor(null);
+                    acts = ours();
                     if (acts.Count > 0) break;
                     Thread.Sleep(100);
                 }
@@ -346,10 +348,11 @@ namespace Buzzcord
                 Assert(a.Arr("buttons").Count == 1 && a.Obj("metadata") != null, "buttons not converted");
                 string name = a.Str("name");
                 client.Close();
-                for (int i = 0; i < 30 && PresenceManager.Instance.ActivitiesFor(null).Count > 0; i++) Thread.Sleep(100);
-                Assert(PresenceManager.Instance.ActivitiesFor(null).Count == 0, "activity not cleared on disconnect");
+                for (int i = 0; i < 30 && ours().Count > 0; i++) Thread.Sleep(100);
+                int others = PresenceManager.Instance.ActivitiesFor(null).Count;
+                Assert(ours().Count == 0, "activity not cleared on disconnect");
                 server.Stop();
-                return server.PipeName + ", app name \"" + name + "\"";
+                return server.PipeName + ", app name \"" + name + "\"" + (others > 0 ? ", " + others + " from other programs" : "");
             }
         }
 
@@ -1437,6 +1440,7 @@ namespace Buzzcord
             Assert(m.Bool("ping") && !m.Bool("mine") && !m.Bool("canDelete"), "it pings me, and isn't mine");
             var f = m.Objs("files").First();
             Assert(f.Str("kind") == "image" && f.Bool("spoiler") && f.Long("w") > 0 && f.Long("w") < 1000, "picture fitted and hidden");
+            Assert(f.Str("big").EndsWith("width=2048&height=512"), "the viewer gets the whole picture, not a square cut from it: " + f.Str("big"));
             var e = m.Objs("embeds").First();
             Assert(e.Str("url") == null && e.Str("html").IndexOf("<script") < 0, "previews are safe: " + Json.Write(e));
             s.Inject("RELATIONSHIP_ADD", Json.O("id", "207", "type", 2L, "user", Json.O("id", "207", "username", "zedd")));

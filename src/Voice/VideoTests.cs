@@ -451,20 +451,22 @@ namespace Buzzcord
             finally { VoiceManager.OpenDevices = devices; CallWindow.ExtraArguments = ""; if (CallWindow.ForTest != null) CallWindow.ForTest.Close(); }
         }
 
-        // Windows' real screen capture, of the call window itself (nothing else on the screen is
-        // filmed): allowed, encoded, and seen by a viewer.
+        // Windows' real screen capture, of a window made for it (nothing else on the screen is filmed):
+        // allowed, encoded, and seen by a viewer. Then again and again: Edge's picker used to lock up.
         internal static string RenderRealShare()
         {
             if (Native.Hosted) return "skipped, it needs the exe itself";
             bool devices = VoiceManager.OpenDevices;
             VoiceManager.OpenDevices = false;
             SynchronizationContext.SetSynchronizationContext(new System.Windows.Forms.WindowsFormsSynchronizationContext());
-            CallWindow.ExtraArguments = "--auto-select-desktop-capture-source=Lounge";
+            CallWindow.ExtraArguments = "--auto-select-desktop-capture-source=Buzzcord-share-test";
             CallWindow.DataFolder = "WebView2-call-share";
             try
             {
+                using (var shown = new System.Windows.Forms.Form { Text = "Buzzcord-share-test", BackColor = System.Drawing.Color.SteelBlue, Size = new System.Drawing.Size(500, 360) })
                 using (var d = new FakeDiscord())
                 {
+                    shown.Show();
                     var join = VoiceManager.Join(d.Session, d.Session.Guilds["900"].Channels["914"]);
                     var call = VoiceManager.Current;
                     PumpUntil("no call", 8, () => call.Connected);
@@ -478,7 +480,15 @@ namespace Buzzcord
                         PumpUntil("nobody saw the real capture", 12, () => viewer.Pictures > 5);
                     string what = CallScript("out.s.sender.size + ' ' + out.s.stream.getVideoTracks()[0].getSettings().displaySurface").Trim('"');
                     Assert(what.EndsWith(" window"), "captured something other than the window: " + what);
-                    return what;
+                    Assert(CallWindow.ForTest.Text == call.Title, "the title didn't come back after the picker");
+                    for (int i = 0; i < 12; i++)
+                    {
+                        CallWindow.Toggle(call, true);
+                        PumpUntil("the share didn't stop, round " + i, 8, () => !call.Sharing);
+                        CallWindow.Toggle(call, true);
+                        PumpUntil("the picker locked up, round " + i, 12, () => call.Sharing);
+                    }
+                    return what + ", 13 shares";
                 }
             }
             finally { VoiceManager.OpenDevices = devices; CallWindow.ExtraArguments = ""; CallWindow.DataFolder = "WebView2-call"; if (CallWindow.ForTest != null) CallWindow.ForTest.Close(); }

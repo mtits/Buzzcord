@@ -75,8 +75,8 @@ namespace Buzzcord
                 if (!(k.GetValue(name) is int) || (int)k.GetValue(name) != value) k.SetValue(name, value, Microsoft.Win32.RegistryValueKind.DWord);
         }
 
-        // Buzzcord running inside another program: PowerShell, through run.ps1. Windows' screen capture
-        // freezes there, so such a copy doesn't share the screen.
+        // Buzzcord running inside another program: PowerShell, through run.ps1. Sharing the screen from
+        // there stops Edge's engine from starting (FreeEdge below), so such a copy doesn't.
         public static readonly bool Hosted = !string.Equals(System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName,
             System.Reflection.Assembly.GetExecutingAssembly().Location, StringComparison.OrdinalIgnoreCase);
 
