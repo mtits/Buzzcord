@@ -13,6 +13,7 @@ import CryptoKit
 //   --demo --typing            Alyssa keeps typing, for "typing..." in the buddy list
 //   --demo --groups            the Arrange Groups window
 //   --demo --textsize 130      at another text size (90, 100, 115, 130), without saving it
+//   --demo --call [dark] [big]  the call window with moving pictures of made-up people
 //   --demo --notice / --login / --about   also show the first-run notice (saves nothing), the
 //                              sign-in window and the About box
 @MainActor
@@ -46,6 +47,7 @@ enum Demo {
     }
 
     static func run(_ app: AppDelegate) {
+        if CommandLine.arguments.contains("--call") { CallDemo.run(CommandLine.arguments); return }
         let a = AccountController(token: "demo.token", app: app, index: 0)
         app.accounts.append(a)
         let s = a.session
