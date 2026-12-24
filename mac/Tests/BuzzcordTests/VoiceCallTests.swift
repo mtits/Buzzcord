@@ -155,7 +155,7 @@ final class VoiceCallTests: XCTestCase {
         let transport = SymmetricKey(data: keyBytes)
         let server = try FakeVoiceServer()
         defer { server.stop() }
-        let conn = VoiceConnection(endpoint: "ws://127.0.0.1:\(server.wsPort)", serverId: "999", userId: me, channelId: channel, sessionId: "sess", token: "tok")
+        let conn = VoiceConnection(endpoint: "ws://127.0.0.1:\(server.wsPort)", serverId: "999", userId: me, group: channel, sessionId: "sess", token: "tok", video: .camera)
         defer { conn.stop() }
         let ready = DispatchSemaphore(value: 0)
         let speaking = DispatchSemaphore(value: 0)
@@ -170,11 +170,12 @@ final class VoiceCallTests: XCTestCase {
         let identify = try server.expect(0)
         try check(identify.str("server_id") == "999" && identify.str("user_id") == "1001" && identify.long("max_dave_protocol_version") == 1, "identify: \(Json.string(identify))")
         server.sendJson(8, ["heartbeat_interval": 30000])
-        server.sendJson(2, ["ssrc": 777, "ip": "127.0.0.1", "port": server.udpPort, "modes": [VoiceConnection.mode]])
+        try check(identify.bool("video") && identify.objs("streams").first?.str("rid") == "100", "video not offered: \(Json.string(identify))")
+        server.sendJson(2, ["ssrc": 777, "streams": [["type": "video", "rid": "100", "quality": 100, "ssrc": 778, "rtx_ssrc": 779] as JObj], "ip": "127.0.0.1", "port": server.udpPort, "modes": [VoiceConnection.mode]])
         let select = try server.expect(1)
         let data = select.obj("data") ?? JObj()
         try check(select.str("protocol") == "udp" && data.str("address") == "127.0.0.1" && Int(data.long("port")) == server.clientPort
-                  && data.str("mode") == VoiceConnection.mode, "select protocol: \(Json.string(select))")
+                  && data.str("mode") == VoiceConnection.mode && select.objs("codecs").map { $0.long("payload_type") } == [120, 101], "select protocol: \(Json.string(select))")
 
         // DAVE: the gateway's identity, the session description, then who's here.
         let gateway = NistP256.generate()
@@ -186,7 +187,9 @@ final class VoiceCallTests: XCTestCase {
         let kpMine = try KeyPackage.read(TlsReader(try server.expectBinary(26)))
         try check(DaveSession.fromBigEndian(kpMine.leafNode.credential.identity) == me, "key package identity")
 
-        // Before the group exists, audio goes out with transport encryption only.
+        // Before the group exists, audio goes out with transport encryption only, and a camera not at all.
+        let state = try server.expect(12), quiet = try server.expect(5)
+        try check(state.long("video_ssrc", -1) == 0 && quiet.long("speaking", -1) == 0, "the video state has to be sent before any media")
         conn.setSpeaking(true)
         let sp = try server.expect(5)
         try check(sp.long("speaking") == 1 && sp.long("ssrc") == 777, "speaking: \(Json.string(sp))")
@@ -225,6 +228,28 @@ final class VoiceCallTests: XCTestCase {
         guard let packet, let frame = DaveFrame.parse(packet) else { throw CheckFailed(description: "audio never became DAVE-encrypted") }
         try check(hearMe.decrypt(frame, packet, Date()) == secret, "friend couldn't decrypt our audio")
 
+        // Our camera: announced, encrypted for the friend, and readable to them only.
+        conn.startVideo(1280, 720, 2_500_000)
+        let camera = try server.expect(12)
+        try check(camera.long("video_ssrc") == 778 && camera.long("rtx_ssrc") == 779 && camera.objs("streams").first?.bool("active") == true, "camera not announced: \(Json.string(camera))")
+        let picture = fakePicture(true, 5000, 3)
+        conn.sendPicture(picture, 90000)
+        let watcher = VideoReceiver(me, 778)
+        var seen: [UInt8]?, readable = false
+        watcher.decrypt = { f in
+            readable = Data(f).range(of: Data(picture.suffix(40))) != nil
+            return DaveFrame.parse(f).flatMap { hearMe.decrypt($0, f, Date()) }
+        }
+        watcher.onPicture = { f, _, _ in seen = f }
+        for _ in 0..<40 where seen == nil {
+            let p = try server.expectAudio()
+            guard p[1] & 0x7F == VideoSender.type else { continue }
+            guard let (seq, ssrc, body) = VoiceConnection.openRtp(transport, p), ssrc == 778 else { throw CheckFailed(description: "video packet") }
+            watcher.add(RtpPacket(ssrc: ssrc, timestamp: 90000, seq: seq, marker: p[1] > 127, payload: body), Date())
+        }
+        try check(seen == picture, "the friend can't see our camera")
+        try check(!readable, "the camera went out readable")
+
         // And we hear them.
         server.sendJson(5, ["user_id": String(friend), "ssrc": 4242, "speaking": 1])
         try check(speaking.wait(timeout: .now() + 5) == .success, "never saw the friend's speaking state")
@@ -252,6 +277,8 @@ final class VoiceJoinTests: XCTestCase {
         s.inject("CALL_UPDATE", ["channel_id": "500", "ringing": [Any]()])
         try check(!s.isRingingMe("500") && rang.count == 1, "still ringing after the update")
 
+        var sent: [JObj] = []
+        s.gateway.forTest = { sent.append($0) }
         async let server = s.joinVoice(guildId: "900", channelId: "914", selfMute: false, selfDeaf: false)
         try await Task.sleep(nanoseconds: 50_000_000)
         s.inject("VOICE_STATE_UPDATE", ["user_id": "100", "channel_id": "914", "guild_id": "900", "session_id": "vs1"])
@@ -259,5 +286,6 @@ final class VoiceJoinTests: XCTestCase {
         let v = try await server
         try check(v.sessionId == "vs1" && v.token == "vt" && v.serverId == "900" && v.endpoint == "voice.example:443" && v.channelId == "914", "voice server: \(v)")
         try check(s.voiceMembers("914") == ["100"], "our voice state")
+        try check(sent.count == 1 && sent[0].long("op") == 4 && sent[0].obj("d")?.str("channel_id") == "914" && sent[0].obj("d")?.bool("self_video") == false, "join request: \(sent)")
     }
 }

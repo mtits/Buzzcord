@@ -139,11 +139,25 @@ final class PlaybackStream {
     }
 }
 
+// Whether a device still works: its callbacks come round many times a second while it does.
+struct DevicePulse {
+    private var calls = 0
+    private var at = Date.distantPast
+
+    mutating func reset(_ now: Date) { at = now }
+
+    mutating func stopped(_ calls: Int, _ now: Date) -> Bool {
+        if calls != self.calls { self.calls = calls; at = now }
+        return now.timeIntervalSince(at) > 3
+    }
+}
+
 // The mic and speakers for a call, on Core Audio I/O units. It first tries macOS voice
 // processing on the chosen mic and speakers (echo cancellation and noise suppression); if
 // that won't run on these devices, the mic and speakers get a unit each. A device that won't
 // start (unplugged, or a wireless headset that's switched off) falls back to the system
-// default. Frames are 20 ms of Opus.
+// default. One that stops mid-call, or wasn't there yet, is opened again, and one failing
+// doesn't stop the other. Frames are 20 ms of Opus.
 final class AudioEngine {
     static let silenceFrame = Data([0xF8, 0xFF, 0xFE])
 
@@ -169,6 +183,7 @@ final class AudioEngine {
     private(set) var usingInput: AudioDevices.Device?
     private(set) var usingOutput: AudioDevices.Device?
     private(set) var note = ""                  // what had to fall back, for the voice bar
+    private(set) var problem: String?           // no mic or no speakers right now
     private let encoder = OpusCodec(encoder: true)
     private var units: [AudioUnit] = []
     private var micUnit: AudioUnit?
@@ -187,6 +202,9 @@ final class AudioEngine {
     private var running = false
     private var captureOnly = false
     private var watch: AudioDevices.Watch?
+    private var upkeep: Timer?
+    private var speakerUnit: AudioUnit?
+    private var micPulse = DevicePulse(), speakerPulse = DevicePulse()
 
     deinit {
         watch = nil
@@ -194,7 +212,8 @@ final class AudioEngine {
         micBuffer.deallocate()
     }
 
-    // Opens the mic and speakers. Throws if no mic will start (no permission, no device).
+    // Opens the mic and speakers and looks after them until stop(). Just the mic (the settings
+    // window's meter) throws if it won't start.
     func start(captureOnly: Bool = false) throws {
         guard !running else { return }
         self.captureOnly = captureOnly
@@ -210,11 +229,12 @@ final class AudioEngine {
         }
         let defaultMic = AudioDevices.defaultDevice(input: true).flatMap { id in devices.first { $0.id == id } }
         let defaultOut = AudioDevices.defaultDevice(input: false).flatMap { id in devices.first { $0.id == id } }
-        guard let mic = choose(true) ?? defaultMic else { throw Self.error("No microphone found.") }
+        let mic = choose(true) ?? defaultMic
+        if captureOnly && mic == nil { throw Self.error("No microphone found.") }
         let speakers = captureOnly ? nil : (choose(false) ?? defaultOut)
 
         // 1. Voice processing on the pair, if sound really flows.
-        if tryVoiceProcessing, let speakers {
+        if tryVoiceProcessing, let mic, let speakers {
             do {
                 let u = try makeUnit(voiceProcessing: true, mic: mic, speakers: speakers)
                 if waitForSound(mic: true, speakers: true) {
@@ -237,9 +257,9 @@ final class AudioEngine {
                 let u = try makeUnit(voiceProcessing: false, mic: d, speakers: nil)
                 if waitForSound(mic: true, speakers: false) { usedMic = d } else { dispose(u) }
             } catch { Log.write("audio: microphone \(d.name) didn't start (\(error.localizedDescription))") }
-            if usedMic == nil && d == mic && mic != defaultMic { note = "\(mic.name) didn't respond, so the system default microphone is used." }
+            if usedMic == nil && d == mic && mic != defaultMic { note = "\(d.name) didn't respond, so the system default microphone is used." }
         }
-        guard let usedMic else { stop(); throw Self.error("The microphone didn't start. Check it's connected and switched on.") }
+        if captureOnly && usedMic == nil { stop(); throw Self.error("The microphone didn't start. Check it's connected and switched on.") }
         var usedOut: AudioDevices.Device?
         if let speakers {
             for d in [speakers, defaultOut].compactMap({ $0 }) where usedOut == nil {
@@ -249,32 +269,77 @@ final class AudioEngine {
                 } catch { Log.write("audio: speakers \(d.name) didn't start (\(error.localizedDescription))") }
                 if usedOut == nil && d == speakers && speakers != defaultOut { note = "\(speakers.name) didn't respond, so the system default speakers are used." }
             }
-            if usedOut == nil { note = "The speakers didn't start: check they're connected and switched on." }
         }
         finishStart(usedMic, usedOut)
     }
 
-    private func finishStart(_ mic: AudioDevices.Device, _ speakers: AudioDevices.Device?) {
+    private func finishStart(_ mic: AudioDevices.Device?, _ speakers: AudioDevices.Device?) {
         usingInput = mic
         usingOutput = speakers
         running = true
-        Log.write("audio: using \(mic.name) and \(speakers?.name ?? "no speakers"), echo cancellation \(echoCancellation ? "on" : "off")")
+        describeProblem()
+        Log.write("audio: using \(mic?.name ?? "no microphone") and \(speakers?.name ?? "no speakers"), echo cancellation \(echoCancellation ? "on" : "off")")
         listenForDeviceChanges()
+        micPulse.reset(Date())
+        speakerPulse.reset(Date())
+        if captureOnly { return }
+        upkeep = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.lookAfterDevices() }
     }
+
+    private func describeProblem() {
+        problem = captureOnly ? nil : usingOutput == nil ? "No speakers: you can't hear anyone" : usingInput == nil ? "No microphone: others can't hear you" : nil
+    }
+
+    // A driver that stops closes nothing and tells no one, so watch the callbacks.
+    private func lookAfterDevices() {
+        guard running, !restartPending else { return }
+        let now = Date()
+        let micStopped = micUnit != nil && micPulse.stopped(micCallbacks, now)
+        let speakersStopped = speakerUnit != nil && speakerPulse.stopped(renderCalls, now)
+        // One that had been working takes a full restart, for the chance of echo cancellation.
+        if micStopped && usingInput != nil || speakersStopped && usingOutput != nil {
+            Log.write("audio: the \(micStopped ? "microphone" : "speakers") stopped; opening the devices again")
+            restart()
+            return
+        }
+        // One that never started is tried again by itself, so the other plays on. It counts once sound moves.
+        if usingInput == nil { retry(micStopped ? micUnit : nil, open: micUnit != nil, input: true) }
+        if usingOutput == nil { retry(speakersStopped ? speakerUnit : nil, open: speakerUnit != nil, input: false) }
+    }
+
+    private func retry(_ dead: AudioUnit?, open: Bool, input: Bool) {
+        if let dead { dispose(dead) }
+        guard let d = AudioDevices.current(input: input, in: AudioDevices.all()) else { return }
+        if open && dead == nil {
+            if input ? micCallbacks == trialCalls.mic : renderCalls == trialCalls.speakers { return }
+            if input { usingInput = d } else { usingOutput = d }
+            Log.write("audio: \(d.name) works now")
+            describeProblem()
+            onRestart?()
+            return
+        }
+        if input { trialCalls.mic = micCallbacks; micPulse.reset(Date()) } else { trialCalls.speakers = renderCalls; speakerPulse.reset(Date()) }
+        _ = try? makeUnit(voiceProcessing: false, mic: input ? d : nil, speakers: input ? nil : d)
+    }
+
+    private var trialCalls = (mic: 0, speakers: 0)
 
     // Closes and reopens the devices (Voice Settings changed, or a device came or went).
     func restart() {
         guard running else { return }
         let only = captureOnly
         stop()
-        do { try start(captureOnly: only) } catch { note = error.localizedDescription; Log.write("audio restart: \(error.localizedDescription)") }
+        do { try start(captureOnly: only) } catch { Log.write("audio restart: \(error.localizedDescription)") }
         onRestart?()
     }
 
     func stop() {
+        upkeep?.invalidate()
+        upkeep = nil
         for u in units { dispose(u) }
         units.removeAll()
         micUnit = nil
+        speakerUnit = nil
         running = false
     }
 
@@ -299,6 +364,7 @@ final class AudioEngine {
         AudioComponentInstanceDispose(u)
         units.removeAll { $0 == u }
         if micUnit == u { micUnit = nil }
+        if speakerUnit == u { speakerUnit = nil }
     }
 
     @discardableResult
@@ -355,6 +421,7 @@ final class AudioEngine {
             try check(AudioUnitInitialize(u), "set up audio")
             units.append(u)
             if mic != nil { micUnit = u }
+            if speakers != nil { speakerUnit = u }
             try check(AudioOutputUnitStart(u), "start audio")
             return u
         } catch {

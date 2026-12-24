@@ -249,7 +249,7 @@ final class ModernPageTests: XCTestCase {
     // The bar under the list, from a call that never connects: no microphone, camera or network.
     func testVoiceBar() async throws {
         try await pageUp()
-        let call = VoiceCall(account: app.accounts[0], channel: try XCTUnwrap(robin.findChannel("914")))
+        let call = VoiceCall(session: robin, channel: try XCTUnwrap(robin.findChannel("914")))
         let json = try XCTUnwrap(ModernModel.call(call))
         XCTAssertEqual(json.objs("people").map { $0.str("name") }, ["Robin", "Mia", "Otto"])
         m.event("call", json)

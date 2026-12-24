@@ -114,12 +114,12 @@ enum ModernDemo {
         ] as JObj)
         a.session.noteLastSeen(wren, at: started.addingTimeInterval(-7800))
         a.session.connectionState = "Connected"
-        a.session.gateway.connected = true
+        a.session.gateway.forTest = { _ in }
 
         let b = AccountController(token: "demo-work.made.up", app: app, index: 1)
         app.accounts.append(b)
         b.session.inject("READY", ["user": user(second), "user_settings": ["status": "dnd"]])
-        b.session.gateway.connected = true
+        b.session.gateway.forTest = { _ in }
 
         Favorites.setPinned(a.session, general, true)
         Favorites.setServerPinned(a.session, server, true)
@@ -224,7 +224,7 @@ enum ModernDemo {
             await wait(0.5)
             sendMembers(s)
             await save("server")
-            if let c = s.findChannel("914"), let call = ModernModel.call(VoiceCall(account: m.seats[0].account, channel: c)) {   // made, never joined
+            if let c = s.findChannel("914"), let call = ModernModel.call(VoiceCall(session: s, channel: c)) {   // made, never joined
                 m.event("call", call.merging(["state": "Connected", "connected": true, "ping": 38, "code": "20417 88350 61924"]) { $1 })
                 await save("call")
                 m.event("call", JNull)
