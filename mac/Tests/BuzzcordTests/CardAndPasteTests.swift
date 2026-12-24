@@ -1,7 +1,7 @@
 import XCTest
 @testable import Buzzcord
 
-// The activity card's lines, and pictures copied in a browser.
+// The activity card's lines, pictures copied in a browser, and the emoji picker's server emoji.
 @MainActor
 final class CardAndPasteTests: XCTestCase {
     func testActivityCardLines() {
@@ -37,5 +37,13 @@ final class CardAndPasteTests: XCTestCase {
         XCTAssertEqual(fetched, gif)
         let text = await PastePick.fetchOriginal("data:image/gif;base64," + Data("not a picture at all".utf8).base64EncodedString())
         XCTAssertNil(text)
+    }
+
+    func testServerEmojiInThePicker() {
+        let emojis: [JObj] = [["id": "1", "name": "gg"], ["id": "2", "name": "dance", "animated": true], ["id": "3", "name": "gone", "available": false]]
+        XCTAssertEqual(EmojiPicker.serverItems(emojis, allowAnimated: false), [.server(id: "1", name: "gg")], "an animated one needs Nitro in a message")
+        XCTAssertEqual(EmojiPicker.serverItems(emojis, allowAnimated: true).map(\.reactionKey), ["gg:1", "dance:2"])
+        XCTAssertEqual(EmojiPicker.Item.server(id: "1", name: "gg").insertion, "<:gg:1>")
+        XCTAssertEqual(EmojiPicker.Item.text("🎉").insertion, "🎉")
     }
 }

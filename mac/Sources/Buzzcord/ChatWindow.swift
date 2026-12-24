@@ -292,27 +292,16 @@ final class ChatWindowController: AccountWindowController, NSWindowDelegate, WKN
         }
     }
 
-    // The little smiley picker for "react", at the mouse.
+    // The smiley picker for "react", at the mouse.
     private func pickReaction(_ mid: String) {
-        let menu = NSMenu()
-        for e in ChatWindowController.smileys {
-            let item = ClosureMenuItem(title: e) { [weak self] in self?.react(mid, e, add: true) }
-            menu.addItem(item)
-        }
-        if let g = session.guild(of: channel), !g.emojis.isEmpty {
-            menu.addItem(.separator())
-            for em in g.emojis.prefix(60) where !(em.has("available") && !em.bool("available")) {
-                let key = (em.str("name") ?? "") + ":" + (em.str("id") ?? "")
-                let item = ClosureMenuItem(title: ":" + (em.str("name") ?? "") + ":") { [weak self] in self?.react(mid, key, add: true) }
-                ImageCache.shared.load("https://cdn.discordapp.com/emojis/\(em.str("id") ?? "").png?size=32") { img in
-                    img?.size = NSSize(width: 18, height: 18)
-                    item.image = img
-                }
-                menu.addItem(item)
-            }
-        }
+        let pop = NSPopover()
+        pop.behavior = .transient
+        pop.contentViewController = NSHostingController(rootView: EmojiPicker(server: EmojiPicker.serverItems(session.guild(of: channel)?.emojis ?? [], allowAnimated: true)) { [weak self, weak pop] item in
+            pop?.close()
+            self?.react(mid, item.reactionKey, add: true)
+        })
         let p = web.convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)
-        menu.popUp(positioning: nil, at: p, in: web)
+        pop.show(relativeTo: NSRect(x: p.x, y: p.y, width: 1, height: 1), of: web, preferredEdge: .maxY)
     }
 
     // MARK: - composing
@@ -565,20 +554,6 @@ final class ChatWindowController: AccountWindowController, NSWindowDelegate, WKN
     }
 }
 
-final class ClosureMenuItem: NSMenuItem {
-    private let handler: () -> Void
-
-    init(title: String, handler: @escaping () -> Void) {
-        self.handler = handler
-        super.init(title: title, action: #selector(run), keyEquivalent: "")
-        target = self
-    }
-
-    required init(coder: NSCoder) { fatalError() }
-
-    @objc private func run() { handler() }
-}
-
 // The history view; dropping files on it attaches them instead of opening them.
 final class LogWebView: WKWebView {
     var onDropFiles: (([URL]) -> Void)?
@@ -748,6 +723,7 @@ struct InputHost: NSViewRepresentable {
 struct ChatView: View {
     @ObservedObject var chat: ChatWindowController
     @ObservedObject var session: Session
+    @State private var showSmileys = false
 
     private var c: Channel { chat.channel }
 
@@ -825,18 +801,13 @@ struct ChatView: View {
             fmt("S", "~~", .strike, "Strikethrough")
             fmt("||", "||", .plain, "Spoiler")
             Divider().frame(height: 14).padding(.horizontal, 4)
-            Menu {
-                ForEach(ChatWindowController.smileys, id: \.self) { e in Button(e) { chat.insert(e) } }
-                if let g = session.guild(of: c), !g.emojis.isEmpty {
-                    Divider()
-                    Menu(g.name + " emoji") {
-                        ForEach(Array(g.emojis.prefix(200).enumerated()), id: \.offset) { _, em in
-                            Button(":" + (em.str("name") ?? "") + ":") { chat.insert("<:\(em.str("name") ?? ""):\(em.str("id") ?? "")>") }
-                        }
+            Button { showSmileys = true } label: { Image(systemName: "face.smiling") }
+                .popover(isPresented: $showSmileys, arrowEdge: .top) {
+                    EmojiPicker(server: EmojiPicker.serverItems(session.guild(of: c)?.emojis ?? [], allowAnimated: false)) {
+                        showSmileys = false
+                        chat.insert($0.insertion)
                     }
                 }
-            } label: { Image(systemName: "face.smiling") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .help("Smileys")
             Button("Send File") { chat.sendFile(nil) }.disabled(!session.canSend(c))
             if c.isPrivate {
