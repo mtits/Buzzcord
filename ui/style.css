@@ -4,6 +4,8 @@
 html,body{height:100%;margin:0}
 body{display:grid;grid-template-columns:66px 330px minmax(0,1fr) auto;grid-template-rows:100%;overflow:hidden;font:14px/1.42 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--bg);-webkit-user-select:none;user-select:none}
 :root[data-platform=mac] :is(pre,code){font-family:ui-monospace,Menlo,monospace}:root[data-platform=mac] select{height:37px}
+/* WebKit is late to notice that new rows are on screen, and shows them empty until then. */
+:root[data-platform=mac] .row{content-visibility:visible}
 button,input,textarea,select{font:inherit;color:inherit}button{cursor:pointer;background:none;border:0;padding:0;text-align:left}
 h1,h2,h3,p,dl,dd{margin:0}h1{font-size:22px;font-weight:650}h2{font-size:18px;font-weight:650}h3{font-size:14px;font-weight:650;margin:18px 0 6px}h3:first-child{margin-top:0}
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
