@@ -178,6 +178,8 @@ enum Theme {
     static let activity = dyn(0x2E8B2E, 0x7BD67B)
     static let selected = dyn(0xDCD0F5, 0x3B2F57)
     static let buzz = Color(red: 0.82, green: 0.2, blue: 0.2)
+    static let hiddenGame = Color(red: 0xD0 / 255, green: 0x30 / 255, blue: 0x30 / 255)
+    static let unread = Color(red: 0xE5 / 255, green: 0x48 / 255, blue: 0x4D / 255)
     static let overLimit = Color(red: 0.8, green: 0.15, blue: 0.15)
 
     static var header: LinearGradient { LinearGradient(colors: [headerTop, headerBottom], startPoint: .top, endPoint: .bottom) }
@@ -220,7 +222,7 @@ struct StatusIcon: View {
 @MainActor
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Notifier()
-    var onClick: ((String, String) -> Void)?   // account token key, channel id
+    var onClick: ((String, String, String) -> Void)?   // account token key, channel id, user id
     var onReply: ((String, String, String, String) -> Void)?   // account, channel, message id, text
     var onMarkRead: ((String, String) -> Void)?   // account, channel
 
@@ -236,14 +238,14 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     // message: the message being alerted about; banners for messages can be answered in place.
-    func alert(account: String, channel: String?, title: String, body: String, sound: String? = "Pop", message: String? = nil) {
+    func alert(account: String, channel: String?, title: String, body: String, sound: String? = "Pop", message: String? = nil, user: String? = nil, banner: Bool = true) {
         if Notifier.paused { return }   // still in Mentions & Notifications; just no sound or banner
         if let sound, Prefs.bool("Sounds", true) { NSSound(named: NSSound.Name(sound))?.play() }
-        guard Prefs.bool("Banners", true) else { return }
+        guard banner, Prefs.bool("Banners", true) else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body.count > 240 ? String(body.prefix(240)) + "..." : body
-        content.userInfo = ["account": account, "channel": channel ?? "", "message": message ?? ""]
+        content.userInfo = ["account": account, "channel": channel ?? "", "message": message ?? "", "user": user ?? ""]
         if message != nil && channel != nil { content.categoryIdentifier = "message" }
         content.threadIdentifier = channel ?? account
         let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
@@ -308,6 +310,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let account = info["account"] as? String ?? ""
         let channel = info["channel"] as? String ?? ""
         let message = info["message"] as? String ?? ""
+        let user = info["user"] as? String ?? ""
         let action = response.actionIdentifier
         let text = (response as? UNTextInputNotificationResponse)?.userText.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         Task { @MainActor in
@@ -320,7 +323,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                 break
             default:
                 NSApp.activate(ignoringOtherApps: true)
-                Notifier.shared.onClick?(account, channel)
+                Notifier.shared.onClick?(account, channel, user)
             }
         }
         completionHandler()
@@ -351,11 +354,11 @@ func showError(_ text: String, title: String = "Buzzcord") {
 }
 
 @MainActor
-func confirm(_ text: String, ok: String) -> Bool {
+func confirm(_ text: String, ok: String, cancel: String = "Cancel") -> Bool {
     let alert = NSAlert()
     alert.messageText = text
     alert.addButton(withTitle: ok)
-    alert.addButton(withTitle: "Cancel")
+    alert.addButton(withTitle: cancel)
     return alert.runModal() == .alertFirstButtonReturn
 }
 

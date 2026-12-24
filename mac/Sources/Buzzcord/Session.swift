@@ -23,6 +23,9 @@ final class Session: ObservableObject {
     private(set) var autoAway = false   // idle or screen locked (see AutoAway)
     private var awaySince: Int64 = 0
     var customStatusText: String?
+    var discordSharesGames: Bool?         // Discord's own "share your detected activities" setting; nil = not told
+    var broadcast: [JObj]?                // what Discord shows others for this account (GameVisibility.swift)
+    var lastPresencePush = Date.distantPast
 
     var users: [String: User] = [:]
     var presences: [String: Presence] = [:]
@@ -336,12 +339,19 @@ final class Session: ObservableObject {
     }
 
     func pushPresence() {
-        if gateway.connected { gateway.updatePresence(buildPresence()) }
+        if gateway.connected { sendPresence() }
         if let me { onPresence?(me.id) }
         changed()
     }
 
-    private func buildPresence() -> JObj {
+    private func sendPresence() {
+        lastPresencePush = Date()
+        let presence = buildPresence()
+        Log.write("presence \(me?.id ?? ""): sent [\(Session.activityNames(presence.objs("activities")))]")
+        gateway.updatePresence(presence)
+    }
+
+    func buildPresence() -> JObj {
         // afk tells Discord to send notifications to your phone while you're away from the Mac.
         ["status": shownStatus, "since": autoAway ? awaySince : 0, "activities": myActivities, "afk": autoAway]
     }
@@ -352,8 +362,11 @@ final class Session: ObservableObject {
         set { Prefs.set("ShareActivity." + tokenKey, newValue); pushPresence() }
     }
 
+    // The games this account sends to Discord.
+    var sharedGames: [JObj] { sharesGames ? Playing.activities : [] }
+
     private var myActivities: [JObj] {
-        var acts = sharesGames ? Playing.activities : []
+        var acts = sharedGames
         if let t = customStatusText, !t.isEmpty { acts.append(["name": "Custom Status", "type": 4, "state": t]) }
         return acts
     }
@@ -377,7 +390,8 @@ final class Session: ObservableObject {
     // Ignores a request, cancels one you sent, or unfriends.
     func removeRelationship(_ userId: String, location: String) async throws {
         noteRemovedByMe(userId)
-        try await api.send("DELETE", "/users/@me/relationships/\(userId)", nil, location: location)
+        do { try await api.send("DELETE", "/users/@me/relationships/\(userId)", nil, location: location) }
+        catch { removedByMe.remove(userId); throw error }
     }
 
     func isBlocked(_ userId: String?) -> Bool { userId.map { relationships[$0] == 2 } ?? false }
@@ -386,7 +400,8 @@ final class Session: ObservableObject {
     // servers and group chats still arrive and Buzzcord hides them.
     func block(_ userId: String, location: String) async throws {
         noteRemovedByMe(userId)
-        try await api.send("PUT", "/users/@me/relationships/\(userId)", ["type": 2], location: location)
+        do { try await api.send("PUT", "/users/@me/relationships/\(userId)", ["type": 2], location: location) }
+        catch { removedByMe.remove(userId); throw error }
     }
 
     func unblock(_ userId: String, location: String) async throws {
@@ -467,6 +482,9 @@ final class Session: ObservableObject {
             }
         case "MESSAGE_REACTION_ADD", "MESSAGE_REACTION_REMOVE", "MESSAGE_REACTION_REMOVE_ALL", "MESSAGE_REACTION_REMOVE_EMOJI":
             onReaction?(t, d)
+        case "SESSIONS_REPLACE": applySessions(d.objs("list"))
+        case "USER_SETTINGS_UPDATE":
+            if d.has("show_current_game") { discordSharesGames = d.bool("show_current_game"); changed() }
         case "USER_GUILD_SETTINGS_UPDATE":
             applyGuildSettings(d)
             changed()
@@ -503,6 +521,7 @@ final class Session: ObservableObject {
             let before = relationships[id] ?? 0
             let type = Int(d.long("type"))
             relationships[id] = type
+            if type == 2 { removedByMe.remove(id) }
             if d.has("nickname") { nicknames[id] = d.str("nickname") }
             if t == "RELATIONSHIP_ADD" && type == 3 { onFriendRequest?(id) }
             if before == 4 && type == 1 { onFriendAccepted?(id) }
@@ -841,6 +860,7 @@ final class Session: ObservableObject {
         if let settings = d.obj("user_settings") {
             if Prefs.string("Status." + tokenKey) == nil, let s = settings.str("status") { status = s }
             if let cs = settings.obj("custom_status") { customStatusText = cs.str("text") }
+            if settings.has("show_current_game") { discordSharesGames = settings.bool("show_current_game") }
         }
 
         // A fresh READY (first sign-in or a reconnect that couldn't resume): friends who went
@@ -855,7 +875,8 @@ final class Session: ObservableObject {
         for case let o as JObj in ugsList ?? [] { applyGuildSettings(o) }
         readyAt = Date()
         isReady = true
-        gateway.updatePresence(buildPresence())
+        applySessions(d.objs("sessions"))
+        sendPresence()
         onReady?()
         changed()
     }
@@ -886,9 +907,12 @@ final class Session: ObservableObject {
         if let aid = author?.str("id") { typingUntil.removeValue(forKey: aid) }
         guard let cid = m.str("channel_id") else { return }
         if let c = findChannel(cid) {
+            let wasUnread = isUnread(c)
             c.lastMessageId = m.str("id")
             if let me, author?.str("id") == me.id { readStates[cid] = c.lastMessageId }
-            else if me != nil && !isBlocked(author?.str("id")) && (c.isPrivate ? !isMuted(c) : shouldNotifyMention(m)) { mentions[cid] = mentionCount(cid) + 1 }
+            // A blocked user's message doesn't make the chat new (only here: Discord isn't told).
+            else if isBlocked(author?.str("id")) { if !wasUnread { readStates[cid] = c.lastMessageId } }
+            else if me != nil && (c.isPrivate ? !isMuted(c) : shouldNotifyMention(m)) { mentions[cid] = mentionCount(cid) + 1 }
         } else if m.str("guild_id") == nil {
             // A DM channel we haven't seen yet.
             let ch = Channel()

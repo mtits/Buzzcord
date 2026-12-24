@@ -18,10 +18,11 @@ enum AutoSaver {
     }
 
     static func folder(_ s: Session, _ c: Channel) -> URL {
-        let account = clean(s.me?.username ?? "account")
         let chat = clean(c.isDm ? s.title(c) : s.title(c) + (c.isGroup ? " (group)" : ""))
-        return root.appendingPathComponent(account, isDirectory: true).appendingPathComponent(chat, isDirectory: true)
+        return accountFolder(s).appendingPathComponent(chat, isDirectory: true)
     }
+
+    static func accountFolder(_ s: Session) -> URL { root.appendingPathComponent(clean(s.me?.username ?? "account"), isDirectory: true) }
 
     private static func loadIndex() -> Set<String> {
         if let saved { return saved }
@@ -143,5 +144,48 @@ enum Archive {
         } catch {
             Log.write("archive: \(error.localizedDescription)")
         }
+    }
+}
+
+// Full-size profile pictures, kept when you open someone's profile: Documents/Buzzcord
+// Saved/<account>/Profile pictures/<username>. The file name has the picture's hash, so each new
+// picture is saved once.
+@MainActor
+enum SavedPictures {
+    static var enabled: Bool { Prefs.bool("AutoSaveAvatars", true) }
+
+    static func folder(_ s: Session, _ u: User) -> URL {
+        AutoSaver.accountFolder(s).appendingPathComponent("Profile pictures", isDirectory: true)
+            .appendingPathComponent(AutoSaver.clean(u.username ?? u.id), isDirectory: true)
+    }
+
+    static func files(_ s: Session, _ u: User, profile: JObj?, guildId: String?) -> [(url: String, name: String)] {
+        var out: [(url: String, name: String)] = []
+        if let a = u.avatar, let url = Picture.avatar(u) { out.append((url, "avatar \(a).\(Picture.ext(a))")) }
+        if let b = profile?.obj("user")?.str("banner") { out.append((Picture.banner(u.id, b), "banner \(b).\(Picture.ext(b))")) }
+        if let guildId, let h = profile?.obj("guild_member")?.str("avatar") {
+            let server = s.guilds[guildId].map { AutoSaver.clean($0.name) } ?? guildId
+            out.append((Picture.serverAvatar(u, guildId: guildId, hash: h), "server avatar (\(server)) \(h).\(Picture.ext(h))"))
+        }
+        return out
+    }
+
+    // How many were new.
+    static func save(_ s: Session, _ u: User, profile: JObj?, guildId: String?) async -> Int {
+        let dir = folder(s, u), fm = FileManager.default
+        var saved = 0
+        for f in files(s, u, profile: profile, guildId: guildId) {
+            let dest = dir.appendingPathComponent(f.name)
+            guard !fm.fileExists(atPath: dest.path), let url = URL(string: f.url) else { continue }
+            do {
+                let (data, resp) = try await Api.plain.data(from: url)
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                guard code == 200 else { throw ApiError(status: code, body: nil, raw: "download failed") }
+                try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                try data.write(to: dest, options: .atomic)
+                saved += 1
+            } catch { Log.write("save picture: \(error.localizedDescription)") }
+        }
+        return saved
     }
 }

@@ -30,6 +30,8 @@ final class UnreadWindowController: NSWindowController, NSWindowDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     func windowWillClose(_ notification: Notification) { UnreadWindowController.shared = nil }
+
+    override func cancelOperation(_ sender: Any?) { close() }   // Esc
 }
 
 @MainActor
@@ -124,7 +126,9 @@ final class UnreadModel: ObservableObject {
                 return Preview(id: m.str("id") ?? UUID().uuidString, from: s.name(m.obj("author")?.str("id")), text: text)
             }
         } catch {
-            d.problem = "Couldn't load the messages: \(error.localizedDescription)"
+            d.problem = [403, 404].contains((error as? ApiError)?.status ?? 0)
+                ? "This chat is gone, or you can't open it any more. Mark it as read to clear it."
+                : "Couldn't load the messages: \(error.localizedDescription)"
         }
         details[r.id] = d
     }
@@ -164,7 +168,8 @@ final class UnreadModel: ObservableObject {
     func markRead(_ r: Row) {
         let s = r.account.session
         if let c = s.findChannel(r.channelId), c.lastMessageId != nil { s.markRead(c) }
-        else if let last = details[r.id]?.lastId { s.markRead(channelId: r.channelId, upTo: last) }
+        // Gone or not loaded: up to now, or the badge could never be cleared.
+        else { s.markRead(channelId: r.channelId, upTo: details[r.id]?.lastId ?? Snowflake.now()) }
         details.removeValue(forKey: r.id)
     }
 

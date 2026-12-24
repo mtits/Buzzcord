@@ -292,27 +292,16 @@ final class ChatWindowController: AccountWindowController, NSWindowDelegate, WKN
         }
     }
 
-    // The little smiley picker for "react", at the mouse.
+    // The smiley picker for "react", at the mouse.
     private func pickReaction(_ mid: String) {
-        let menu = NSMenu()
-        for e in ChatWindowController.smileys {
-            let item = ClosureMenuItem(title: e) { [weak self] in self?.react(mid, e, add: true) }
-            menu.addItem(item)
-        }
-        if let g = session.guild(of: channel), !g.emojis.isEmpty {
-            menu.addItem(.separator())
-            for em in g.emojis.prefix(60) where !(em.has("available") && !em.bool("available")) {
-                let key = (em.str("name") ?? "") + ":" + (em.str("id") ?? "")
-                let item = ClosureMenuItem(title: ":" + (em.str("name") ?? "") + ":") { [weak self] in self?.react(mid, key, add: true) }
-                ImageCache.shared.load("https://cdn.discordapp.com/emojis/\(em.str("id") ?? "").png?size=32") { img in
-                    img?.size = NSSize(width: 18, height: 18)
-                    item.image = img
-                }
-                menu.addItem(item)
-            }
-        }
+        let pop = NSPopover()
+        pop.behavior = .transient
+        pop.contentViewController = NSHostingController(rootView: EmojiPicker(server: EmojiPicker.serverItems(session.guild(of: channel)?.emojis ?? [], allowAnimated: true)) { [weak self, weak pop] item in
+            pop?.close()
+            self?.react(mid, item.reactionKey, add: true)
+        })
         let p = web.convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)
-        menu.popUp(positioning: nil, at: p, in: web)
+        pop.show(relativeTo: NSRect(x: p.x, y: p.y, width: 1, height: 1), of: web, preferredEdge: .maxY)
     }
 
     // MARK: - composing
@@ -565,20 +554,6 @@ final class ChatWindowController: AccountWindowController, NSWindowDelegate, WKN
     }
 }
 
-final class ClosureMenuItem: NSMenuItem {
-    private let handler: () -> Void
-
-    init(title: String, handler: @escaping () -> Void) {
-        self.handler = handler
-        super.init(title: title, action: #selector(run), keyEquivalent: "")
-        target = self
-    }
-
-    required init(coder: NSCoder) { fatalError() }
-
-    @objc private func run() { handler() }
-}
-
 // The history view; dropping files on it attaches them instead of opening them.
 final class LogWebView: WKWebView {
     var onDropFiles: (([URL]) -> Void)?
@@ -667,7 +642,7 @@ final class InputTextView: NSTextView {
     override func paste(_ sender: Any?) {
         let pb = NSPasteboard.general
         let items = (pb.pasteboardItems ?? []).map { $0.types.map(\.rawValue) }
-        switch PastePick.choose(items, text: pb.string(forType: .string), canMakeImage: { NSImage.canInit(with: pb) }) {
+        switch PastePick.choose(items, text: pb.string(forType: .string), imageSrc: PastePick.imageSrc(pb.string(forType: .html)), canMakeImage: { NSImage.canInit(with: pb) }) {
         case .files:
             if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
                 onFiles?(urls)
@@ -676,6 +651,14 @@ final class InputTextView: NSTextView {
         case .data(let want):
             let urls = PastePick.save(pb, want)
             if !urls.isEmpty { onFiles?(urls); return }
+        case .remote(let src, let want):
+            // The pasteboard's own copy is saved now: it may have changed by the time the original is here.
+            let local = PastePick.save(pb, want)
+            Task { [weak self] in
+                if let data = await PastePick.fetchOriginal(src), let url = PastePick.saveOriginal(data) { self?.onFiles?([url]) }
+                else if !local.isEmpty { self?.onFiles?(local) }
+            }
+            return
         case .imageFallback:
             if let url = PastePick.saveImageFallback(pb) { onFiles?([url]); return }
         case .text:
@@ -740,6 +723,7 @@ struct InputHost: NSViewRepresentable {
 struct ChatView: View {
     @ObservedObject var chat: ChatWindowController
     @ObservedObject var session: Session
+    @State private var showSmileys = false
 
     private var c: Channel { chat.channel }
 
@@ -817,18 +801,13 @@ struct ChatView: View {
             fmt("S", "~~", .strike, "Strikethrough")
             fmt("||", "||", .plain, "Spoiler")
             Divider().frame(height: 14).padding(.horizontal, 4)
-            Menu {
-                ForEach(ChatWindowController.smileys, id: \.self) { e in Button(e) { chat.insert(e) } }
-                if let g = session.guild(of: c), !g.emojis.isEmpty {
-                    Divider()
-                    Menu(g.name + " emoji") {
-                        ForEach(Array(g.emojis.prefix(200).enumerated()), id: \.offset) { _, em in
-                            Button(":" + (em.str("name") ?? "") + ":") { chat.insert("<:\(em.str("name") ?? ""):\(em.str("id") ?? "")>") }
-                        }
+            Button { showSmileys = true } label: { Image(systemName: "face.smiling") }
+                .popover(isPresented: $showSmileys, arrowEdge: .top) {
+                    EmojiPicker(server: EmojiPicker.serverItems(session.guild(of: c)?.emojis ?? [], allowAnimated: false)) {
+                        showSmileys = false
+                        chat.insert($0.insertion)
                     }
                 }
-            } label: { Image(systemName: "face.smiling") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .help("Smileys")
             Button("Send File") { chat.sendFile(nil) }.disabled(!session.canSend(c))
             if c.isPrivate {
@@ -880,50 +859,6 @@ struct ChatView: View {
         } else if chat.showMembers {
             MemberPanel(account: chat.account, session: session, channel: c)
         }
-    }
-}
-
-// What a friend is playing or listening to, with art and elapsed time.
-struct ActivityCard: View {
-    let activity: JObj
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(Presence.describe(activity) ?? "").font(.system(size: ts(11), weight: .bold)).foregroundStyle(Theme.accent).lineLimit(2)
-            HStack(alignment: .top, spacing: 6) {
-                if let art = artUrl {
-                    RemoteImage(url: art, corner: 3).frame(width: 48, height: 48)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    if let d = activity.str("details") { Text(d).lineLimit(2) }
-                    if let s = activity.str("state") { Text(s).lineLimit(2) }
-                    if let start = activity.obj("timestamps")?.long("start"), start > 0 {
-                        TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                            Text(ActivityCard.elapsed(from: start, now: ctx.date)).foregroundStyle(Theme.sub)
-                        }
-                    }
-                }
-                .font(.system(size: ts(11)))
-            }
-        }
-        .padding(8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.window)
-        .overlay(RoundedRectangle(cornerRadius: 3).stroke(Theme.accentLight))
-    }
-
-    private var artUrl: String? {
-        guard let img = activity.obj("assets")?.str("large_image") else { return nil }
-        if img.hasPrefix("spotify:") { return "https://i.scdn.co/image/" + img.dropFirst(8) }
-        if img.hasPrefix("mp:") { return "https://media.discordapp.net/" + img.dropFirst(3) }
-        if let app = activity.str("application_id") { return "https://cdn.discordapp.com/app-assets/\(app)/\(img).png?size=128" }
-        return nil
-    }
-
-    static func elapsed(from start: Int64, now: Date) -> String {
-        let secs = max(0, Int(now.timeIntervalSince1970) - Int(start / 1000))
-        let h = secs / 3600, m = (secs % 3600) / 60, s = secs % 60
-        return (h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)) + " elapsed"
     }
 }
 

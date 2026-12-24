@@ -18,17 +18,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         GlobalShortcut.shared.action = { [weak self] in self?.showAllBuddyLists() }
         GlobalShortcut.shared.apply()
         if Updater.testMode == nil { Notifier.shared.setUp() }
-        Notifier.shared.onClick = { [weak self] key, cid in
+        Notifier.shared.onClick = { [weak self] key, cid, uid in
             if key == UpdateController.notifyKey { UpdateController.shared.clicked(cid); return }
             guard let a = self?.accounts.first(where: { $0.session.tokenKey == key }) else { return }
-            if let c = a.session.findChannel(cid) { a.openChat(c) } else { a.buddy.showWindow(nil) }
+            if let c = a.session.findChannel(cid) { a.openChat(c) }
+            else if !uid.isEmpty { a.showProfile(uid, guildId: nil) }
+            else { a.buddy.showWindow(nil) }
         }
         Notifier.shared.onReply = { [weak self] key, cid, mid, text in
             self?.accounts.first { $0.session.tokenKey == key }?.replyFromBanner(cid, mid, text)
         }
         Notifier.shared.onMarkRead = { [weak self] key, cid in
             guard let s = self?.accounts.first(where: { $0.session.tokenKey == key })?.session else { return }
-            s.markRead(s.findChannel(cid))
+            // A thread, or a chat that's gone: up to now.
+            if let c = s.findChannel(cid) { s.markRead(c) } else if !cid.isEmpty { s.markRead(channelId: cid, upTo: Snowflake.now()) }
         }
         Api.solveCaptcha = { challenge in await CaptchaWindowController.ask(challenge) }
         AutoAway.shared.sessions = { [weak self] in self?.accounts.map(\.session) ?? [] }
@@ -163,6 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         messenger.addItem(.separator())
         let addAcct = messenger.addItem(withTitle: "Add Account...", action: #selector(addAccountMenu(_:)), keyEquivalent: "n")
         addAcct.keyEquivalentModifierMask = [.command, .shift]
+        messenger.addItem(withTitle: "Open This Account's Saved Files", action: #selector(AccountWindowController.openAccountFiles(_:)), keyEquivalent: "")
         messenger.addItem(withTitle: "Sign Out of This Account", action: #selector(AccountWindowController.signOut(_:)), keyEquivalent: "")
         messenger.addItem(.separator())
         messenger.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
@@ -211,6 +215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         options.addItem(withTitle: "Play Sounds", action: #selector(toggleSounds(_:)), keyEquivalent: "")
         options.addItem(withTitle: "Show Notification Banners", action: #selector(toggleBanners(_:)), keyEquivalent: "")
         options.addItem(withTitle: "Pop Up New IM Windows", action: #selector(togglePopups(_:)), keyEquivalent: "")
+        options.addItem(withTitle: "Quiet While Gaming (No Pop-ups or Sounds)", action: #selector(toggleQuietGaming(_:)), keyEquivalent: "")
         options.addItem(withTitle: "Friend Sign-in Alerts", action: #selector(toggleSignIns(_:)), keyEquivalent: "")
         let pause = NSMenu(title: "Pause Alerts")
         for (title, tag) in [("For 30 Minutes", 30), ("For 1 Hour", 60), ("For 2 Hours", 120), ("Until 8 in the Morning", -1)] {
@@ -246,6 +251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         options.addItem(.separator())
         options.addItem(withTitle: "Save Files from DMs", action: #selector(toggleSaveDms(_:)), keyEquivalent: "")
         options.addItem(withTitle: "Save Files from Group Chats", action: #selector(toggleSaveGroups(_:)), keyEquivalent: "")
+        options.addItem(withTitle: "Save Full-size Profile Pictures", action: #selector(toggleSaveAvatars(_:)), keyEquivalent: "")
         options.addItem(withTitle: "Keep a Chat Log", action: #selector(toggleArchive(_:)), keyEquivalent: "")
         options.addItem(withTitle: "Change Save Folder...", action: #selector(changeSaveFolder(_:)), keyEquivalent: "")
         options.addItem(withTitle: "Open Saved Files Folder", action: #selector(openSaveFolder(_:)), keyEquivalent: "")
@@ -429,6 +435,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         var lines: [String] = []
         if !GameDetector.enabled {
             lines.append("Off. Turn on Options > Show What I'm Playing to share games.")
+            if Notifier.quietWhileGaming { lines.append("Quiet While Gaming checks for running games on this Mac only. It never tells Discord.") }
         } else {
             let paths = RichPresence.shared.server.paths
             lines.append(paths.isEmpty ? "Not listening: discord-ipc-0 to 9 are all taken." : "Listening on " + paths.map { ($0 as NSString).lastPathComponent }.joined(separator: " and ") + ".")
@@ -447,6 +454,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func toggleSounds(_ sender: Any?) { Prefs.set("Sounds", !Prefs.bool("Sounds", true)) }
     @objc func toggleBanners(_ sender: Any?) { Prefs.set("Banners", !Prefs.bool("Banners", true)) }
     @objc func togglePopups(_ sender: Any?) { Prefs.set("PopupIMs", !Prefs.bool("PopupIMs", true)) }
+    @objc func toggleQuietGaming(_ sender: Any?) {
+        Prefs.set("QuietWhileGaming", !Notifier.quietWhileGaming)
+        GameDetector.shared.start()
+    }
     @objc func toggleSignIns(_ sender: Any?) { Prefs.set("SignInAlerts", !Prefs.bool("SignInAlerts", true)) }
 
     @objc func voiceSettings(_ sender: Any?) { VoiceSettingsWindowController.show() }
@@ -454,6 +465,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc func toggleSaveDms(_ sender: Any?) { Prefs.set("AutoSaveDMs", !AutoSaver.saveDms) }
     @objc func toggleSaveGroups(_ sender: Any?) { Prefs.set("AutoSaveGroups", !AutoSaver.saveGroups) }
+    @objc func toggleSaveAvatars(_ sender: Any?) { Prefs.set("AutoSaveAvatars", !SavedPictures.enabled) }
     @objc func toggleArchive(_ sender: Any?) { Prefs.set("ArchiveChats", !Archive.enabled) }
     @objc func openSaveFolder(_ sender: Any?) { AutoSaver.reveal(AutoSaver.root) }
 
@@ -489,10 +501,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case #selector(toggleSounds(_:)): item.state = Prefs.bool("Sounds", true) ? .on : .off
         case #selector(toggleBanners(_:)): item.state = Prefs.bool("Banners", true) ? .on : .off
         case #selector(togglePopups(_:)): item.state = Prefs.bool("PopupIMs", true) ? .on : .off
+        case #selector(toggleQuietGaming(_:)): item.state = Notifier.quietWhileGaming ? .on : .off
         case #selector(toggleSignIns(_:)): item.state = Prefs.bool("SignInAlerts", true) ? .on : .off
         case #selector(leaveCall(_:)): return VoiceManager.shared.current != nil
         case #selector(toggleSaveDms(_:)): item.state = AutoSaver.saveDms ? .on : .off
         case #selector(toggleSaveGroups(_:)): item.state = AutoSaver.saveGroups ? .on : .off
+        case #selector(toggleSaveAvatars(_:)): item.state = SavedPictures.enabled ? .on : .off
         case #selector(toggleArchive(_:)): item.state = Archive.enabled ? .on : .off
         case #selector(toggleDetectGames(_:)): item.state = GameDetector.enabled ? .on : .off
         case #selector(unhideGames(_:)): return !GameDetector.hidden.isEmpty
@@ -550,8 +564,13 @@ final class AccountController {
             showError("Discord signed \(self.session.me?.displayName ?? "this account") out (the token stopped working). Sign in again with Messenger > Add Account.")
             self.app?.removeAccount(self)
         }
+        session.onReady = { [weak self] in
+            guard let self, let me = self.session.me else { return }
+            self.buddy.window?.title = "Buzzcord - " + me.displayName
+        }
         session.onFriendRequest = { [weak self] id in
             guard let self else { return }
+            self.buddy.collapsed.remove("Requests")
             self.alert(.friendRequest, nil, id, "Friend request", "\(self.session.name(id)) wants to be your friend.", sound: "Glass")
         }
         session.onFriendAccepted = { [weak self] id in
@@ -573,6 +592,11 @@ final class AccountController {
         }
         session.onIncomingCall = { [weak self] cid in
             guard let self, let c = self.session.findChannel(cid), !VoiceManager.shared.isIn(self.session, cid) else { return }
+            // Busy: the history only. A game running: a banner instead of the ringing window.
+            guard Notifier.decide(for: self.session).sound else {
+                self.alert(.call, cid, nil, "Incoming call", "\(self.session.title(c)) is calling you. Open the chat to answer.", sound: nil)
+                return
+            }
             self.alerts.record(AlertEntry(time: Date(), kind: .call, title: "\(self.session.title(c)) called", text: "", channel: cid))
             IncomingCallWindowController.show(self, c)
         }
@@ -597,8 +621,9 @@ final class AccountController {
     private func alert(_ kind: AlertKind, _ cid: String?, _ uid: String?, _ title: String, _ body: String, sound: String?, message: String? = nil) {
         alerts.record(AlertEntry(time: Date(), kind: kind, title: title, text: body, channel: cid, user: uid))
         let prefix = (app?.accounts.count ?? 1) > 1 ? "[\(session.me?.displayName ?? "")] " : ""
+        let allowed = Notifier.decide(for: session)
         Notifier.shared.alert(account: session.tokenKey, channel: cid, title: prefix + title, body: body,
-                              sound: session.status == "dnd" ? nil : sound, message: message)
+                              sound: allowed.sound ? sound : nil, message: message, user: uid, banner: allowed.banner)
     }
 
     // Typed into a message banner. In a server channel it's sent as a reply to that message.
@@ -685,7 +710,7 @@ final class AccountController {
             alert(kind, cid, author?.str("id"), title, text, sound: "Pop", message: m.str("id"))
             return
         }
-        if c.isPrivate && Prefs.bool("PopupIMs", true) && session.status != "dnd" && !Notifier.paused {
+        if c.isPrivate && Notifier.decide(for: session).popup && !Notifier.paused {
             openChat(c, activate: false)   // the classic pop-up IM window, without stealing focus
         }
         alert(kind, cid, author?.str("id"), title, text, sound: "Pop", message: m.str("id"))
@@ -742,6 +767,8 @@ class AccountWindowController: NSWindowController, NSMenuItemValidation {
         if let a = account, let me = a.session.me { a.showProfile(me.id, guildId: nil) }
     }
 
+    @objc func openAccountFiles(_ sender: Any?) { if let s = accountSession { AutoSaver.reveal(AutoSaver.accountFolder(s)) } }
+
     @objc func toggleShareGames(_ sender: Any?) { accountSession?.sharesGames.toggle() }
 
     @objc func addFriend(_ sender: Any?) { addFriendNamed(nil) }
@@ -752,13 +779,23 @@ class AccountWindowController: NSWindowController, NSMenuItemValidation {
 
     func addFriendNamed(_ initial: String?) {
         guard let s = accountSession else { return }
-        guard let name = askText(title: "Add a Friend", message: "Their Discord username:", initial: initial ?? "", ok: "Send Request", window: window),
-              !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        guard let name = askText(title: "Add a Friend", message: "Their Discord username (not their display name):", initial: initial ?? "", ok: "Send Request", window: window)?
+            .trimmingCharacters(in: .whitespaces), !name.isEmpty else { return }
         Task {
             do {
                 try await s.sendFriendRequest(name)
+                account?.buddy.filter = ""
                 showError("Friend request sent to \(name).", title: "Add a Friend")
-            } catch { showError(error.localizedDescription, title: "Couldn't add \(name)") }
+            } catch { showError(AccountWindowController.addFriendError(name, error), title: "Couldn't add \(name)") }
+        }
+    }
+
+    static func addFriendError(_ name: String, _ error: Error) -> String {
+        switch (error as? ApiError)?.body?.long("code") ?? 0 {
+        case 80004: return "There's no one called \"\(name)\" on Discord. Check the spelling: it's their username, not their display name."
+        case 80007: return "You're already friends with \(name)."
+        case 80000, 80001: return "\(name) isn't accepting friend requests from you (their privacy settings)."
+        default: return Blocking.reason(error)
         }
     }
 
