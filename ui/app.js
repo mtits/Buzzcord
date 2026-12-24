@@ -6,7 +6,7 @@ on('accounts', keys => {
   for (const k of [...S.accounts.keys()]) if (!keys.includes(k)) S.accounts.delete(k);
   for (const k of keys) if (!S.accounts.has(k)) S.accounts.set(k, { key: k, ready: false });
   if (CV && !keys.includes(CV.a)) closeChat();
-  if (!keys.includes(S.cur)) { S.cur = keys[0] || null; UI.rows.clear(); }
+  if (!keys.includes(S.cur)) { S.cur = keys[0] || null; UI.rows.clear(); tellCurrent(); }
   drawRail(); drawSide();
 });
 on('state', a => {
@@ -33,7 +33,8 @@ function paint(dark) { document.documentElement.dataset.theme = dark ? 'dark' : 
 addEventListener('keydown', e => {
   if ($('.layer')) return;
   const k = e.key.toLowerCase();
-  if (e.ctrlKey && !e.altKey) {
+  // On the Mac the letters are the menu bar's, with Command; Control+K and the like edit text there.
+  if (e.ctrlKey && !e.altKey && !(MAC && /^[a-z]$/.test(k))) {
     if (k === 'k') searchFor(''); else if (k === 'f') CV ? searchChat() : searchFor(''); else if (k === 'n') addFriend(''); else if (k === 'm') openInbox('mentions'); else if (k === 'u' && e.shiftKey) openInbox('unread');
     else if (/^[1-9]$/.test(k) && S.order[k - 1]) switchTo(S.order[k - 1]);
     else if (k === 'tab') nextChat(e.shiftKey ? -1 : 1);
@@ -46,6 +47,12 @@ function nextChat(step) {
   const all = [...listBox.querySelectorAll('button.row[data-id],button.chrow[data-id]')].filter(r => !/^[gp]/.test(r.dataset.id)), i = all.findIndex(r => r.classList.contains('on')), n = all[(i + step + all.length) % all.length];
   if (n) n.click();
 }
+// The Mac's menu bar, for what only the page can do.
+const ACTS = {
+  add: () => addFriend(''), jump: () => searchFor(''), find: () => CV ? searchChat() : searchFor(''), search: () => searchChat(), info: () => toggleInfo(),
+  older: () => { if (CV) CV.scroller.scrollTop = 0; }, next: () => nextChat(1), previous: () => nextChat(-1)
+};
+on('act', name => { if (!$('.layer')) ACTS[name](); });
 addEventListener('error', e => host('log', e.message + ' ' + (e.error && e.error.stack || '')).catch(() => { }));
 addEventListener('unhandledrejection', e => { if (e.reason && e.reason.stack && !/^Error: /.test(e.reason.stack)) host('log', e.reason.stack).catch(() => { }); });
 

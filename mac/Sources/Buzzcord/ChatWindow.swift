@@ -356,16 +356,9 @@ final class ChatWindowController: AccountWindowController, NSWindowDelegate, WKN
     // attached, and the note under the tray says why.
     func addFiles(_ urls: [URL]) {
         guard !sending else { return }
-        var cands: [Uploads.Candidate] = [], fileUrls: [URL] = []
-        for u in urls where !pendingFiles.contains(where: { $0.url == u }) {
-            let v = try? u.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .fileSizeKey])
-            if v?.isDirectory == true { cands.append(.init(name: u.lastPathComponent, size: 0, isFolder: true)); fileUrls.append(u); continue }
-            guard v?.isRegularFile == true else { continue }
-            cands.append(.init(name: u.lastPathComponent, size: Int64(v?.fileSize ?? 0)))
-            fileUrls.append(u)
-        }
-        let r = Uploads.check(existing: pendingFiles.count, cands, uploadContext)
-        pendingFiles += r.accepted.map { PendingFile(url: fileUrls[$0], size: cands[$0].size) }
+        let files = Uploads.candidates(urls.filter { u in !pendingFiles.contains { $0.url == u } })
+        let r = Uploads.check(existing: pendingFiles.count, files.map(\.file), uploadContext)
+        pendingFiles += r.accepted.map { PendingFile(url: files[$0].url, size: files[$0].file.size) }
         attachNote = r.notes.isEmpty ? nil : r.notes.joined(separator: "\n")
         if !r.notes.isEmpty { NSSound.beep() }
         window?.makeFirstResponder(input)
@@ -486,6 +479,11 @@ final class ChatWindowController: AccountWindowController, NSWindowDelegate, WKN
         guard let w = window else { return }
         if w.isMiniaturized { w.deminiaturize(nil) }
         w.orderFrontRegardless()
+        ChatWindowController.shake(w)
+        Notifier.play("Sosumi")
+    }
+
+    static func shake(_ w: NSWindow) {
         let origin = w.frame.origin
         var step = 0
         Timer.scheduledTimer(withTimeInterval: 0.025, repeats: true) { t in
@@ -495,7 +493,6 @@ final class ChatWindowController: AccountWindowController, NSWindowDelegate, WKN
                 w.setFrameOrigin(NSPoint(x: origin.x + (step % 2 == 0 ? 8 : -8), y: origin.y + (step % 4 < 2 ? 4 : -4)))
             }
         }
-        Notifier.play("Sosumi")
     }
 
     // MARK: - menu actions

@@ -68,6 +68,9 @@ cp ../LICENSE "$APP/Contents/Resources/LICENSE.txt"
 # Donate window QR codes (GCash and InstaPay bank transfer).
 mkdir -p "$APP/Contents/Resources/donate"
 cp ../assets/donate/gcash.png ../assets/donate/bank.png "$APP/Contents/Resources/donate/"
+# The modern layout's page, shared with Windows. The list is ModernPage.files.
+mkdir -p "$APP/Contents/Resources/ui"
+for f in index.html style.css core.js emoji.js list.js chat.js info.js inbox.js app.js; do cp "../ui/$f" "$APP/Contents/Resources/ui/"; done
 xattr -cr "$APP"
 
 if [[ "$1" == "dist" ]]; then

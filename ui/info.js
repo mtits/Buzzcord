@@ -77,18 +77,22 @@ function searchChat() {
 // ---- Settings ----
 
 function settingsDialog() {
-  const s = S.settings, t = (label, key, note) => toggle(label, s[key], on => quiet(say('set', key, on ? '1' : '0')), note), pick = (label, key, items, now) => { const e = h('select', { onchange: () => quiet(say('set', key, e.value)) }, items.map(([v, n]) => h('option', { value: v, selected: String(v) === String(now) }, n))); return field(label, e); };
-  const open = (label, what) => btn(label, () => { if (what !== 'classic') return host('do', what); l.close(); host('do', what); });
+  let s = S.settings;   // kept up to date, so a tab shows what was changed on it when you come back
+  const save = (key, v) => quiet(say('set', key, v).then(r => { s = S.settings = r; drawSide(); }));
+  const t = (label, key, note) => toggle(label, s[key], on => save(key, on ? '1' : '0'), note), pick = (label, key, items, now) => { const e = h('select', { onchange: () => save(key, e.value) }, items.map(([v, n]) => h('option', { value: v, selected: String(v) === String(now) }, n))); return field(label, e); };
+  const pause = v => save('pause', v).then(() => l.refresh()), open = (label, what) => btn(label, () => { if (what !== 'classic') return host('do', what); l.close(); host('do', what); });
   const pages = {
-    Look: () => [pick('Theme', 'theme', [['system', 'Match Windows'], ['light', 'Light'], ['dark', 'Dark']], s.theme), h('h3', null, 'Layout'), h('p', null, 'You’re using the modern layout. The classic one has a small buddy list and a window for each chat. Your accounts and settings stay the same in both.'), h('div.acts', null, open('Switch to the classic layout', 'classic'), open('Arrange groups…', 'arrange'))],
-    Notifications: () => [t('Play sounds', 'Sounds'), t('Tell me when friends sign in', 'SignInAlerts'), t('Quiet while gaming', 'QuietWhileGaming', 'No pop-ups or sounds while a game runs.'), h('p.dim', null, 'Set your status to Busy to silence everything.'),
-      h('h3', null, 'Away'), pick('Show me as away', 'away', s.awayChoices.map(n => [n, n ? 'After ' + n + ' minutes idle' : 'Never']), s.away), t('Also when Windows is locked', 'awayLocked')],
+    Look: () => [pick('Theme', 'theme', [['system', MAC ? 'Match macOS' : 'Match Windows'], ['light', 'Light'], ['dark', 'Dark']], s.theme), h('h3', null, 'Layout'), h('p', null, 'You’re using the modern layout. The classic one has a small buddy list and a window for each chat. Your accounts and settings stay the same in both.'), h('div.acts', null, open('Switch to the classic layout', 'classic'), open('Arrange groups…', 'arrange'))],
+    Notifications: () => [t('Play sounds', 'Sounds'), 'Banners' in s && t('Show notification banners', 'Banners'), t('Tell me when friends sign in', 'SignInAlerts'), t('Quiet while gaming', 'QuietWhileGaming', 'No pop-ups or sounds while a game runs.'), h('p.dim', null, 'Set your status to Busy to silence everything.'),
+      'paused' in s && [h('h3', null, 'Pause alerts'), s.paused ? h('div.acts', null, h('span', null, s.paused), btn('Resume', () => pause('0'))) : h('div.acts', null, [['30 minutes', 30], ['1 hour', 60], ['2 hours', 120], ['Until 8 in the morning', -1]].map(([n, m]) => btn(n, () => pause(m))))],
+      'SendTyping' in s && [h('h3', null, 'Privacy'), t('Show others when I’m typing', 'SendTyping')],
+      h('h3', null, 'Away'), pick('Show me as away', 'away', s.awayChoices.map(n => [n, n ? 'After ' + n + ' minutes idle' : 'Never']), s.away), t(MAC ? 'Also when the screen locks' : 'Also when Windows is locked', 'awayLocked')],
     Saving: () => [t('Save files from direct messages', 'AutoSaveDMs'), t('Save files from group chats', 'AutoSaveGroups'), t('Save full-size profile pictures', 'AutoSaveAvatars'), t('Keep a text log of direct messages and groups', 'ArchiveChats'), h('p.dim', null, 'Saved to ' + s.saveFolder), h('div.acts', null, open('Change folder…', 'saveFolder'), acc() && acc().ready && btn('Open folder', () => host('savedAll', S.cur)))],
-    General: () => [t('Start with Windows', 'startup'), t('Update Buzzcord automatically', 'AutoUpdate'), t('Detect running games', 'DetectGames'), h('div.acts', null, open('Voice settings…', 'voice'), open('Keyboard shortcut…', 'hotkey'), open('Rich presence status', 'presence'))],
-    About: () => [h('p', null, 'Buzzcord ' + s.version + ', a messenger for Discord. It isn’t made or approved by Discord.'), h('div.acts', null, open('Check for updates', 'update'), open('About', 'about'), open('Donate', 'donate'), open('Open log folder', 'log'), open('Exit Buzzcord', 'exit'))]
+    General: () => [t(MAC ? 'Open at login' : 'Start with Windows', 'startup'), t('Update Buzzcord automatically', 'AutoUpdate'), t('Detect running games', 'DetectGames'), h('div.acts', null, open('Voice settings…', 'voice'), open('Keyboard shortcut…', 'hotkey'), open('Rich presence status', 'presence'))],
+    About: () => [h('p', null, 'Buzzcord ' + s.version + ', a messenger for Discord. It isn’t made or approved by Discord.'), h('div.acts', null, open('Check for updates', 'update'), open('About', 'about'), open('Donate', 'donate'), open('Open log folder', 'log'), open(MAC ? 'Quit Buzzcord' : 'Exit Buzzcord', 'exit'))]
   };
   const tabsBox = h('div.tabs'), body = h('div.setpage'), show = name => { for (const b of tabsBox.children) b.setAttribute('aria-pressed', String(b.textContent === name)); fill(body, pages[name]()); };
   add(tabsBox, Object.keys(pages).map(n => h('button.tab', { type: 'button', onclick: () => show(n) }, n)));
-  const l = dialog('Settings', [tabsBox, body], [], { wide: true }); l.refresh = () => show([...tabsBox.children].find(b => b.getAttribute('aria-pressed') === 'true').textContent); settingsOpen = l; show('Look');
+  const l = dialog('Settings', [tabsBox, body], [], { wide: true }); l.refresh = () => { s = S.settings; show([...tabsBox.children].find(b => b.getAttribute('aria-pressed') === 'true').textContent); }; settingsOpen = l; show('Look');
 }
 let settingsOpen = null;

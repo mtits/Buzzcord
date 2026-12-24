@@ -5,6 +5,7 @@ import CryptoKit
 // Hidden checks, run from the command line:
 //   Buzzcord --demo            buddy list and a chat window filled with made-up data (no sign-in)
 //   Buzzcord --gateway-test    connects with a fake token; passes if Discord rejects it with 4004
+//   Buzzcord --demo --modern   the modern layout with made-up accounts (Modern/ModernDemo.swift)
 //   --demo --blocked           a blocked user in the group chat, and Messenger > Blocked Users
 //   --demo --alerts            40 mentions and 40 more alerts, and a new one after 20 s, to check
 //                              the newest-at-the-bottom order
@@ -48,6 +49,7 @@ enum Demo {
     }
 
     static func run(_ app: AppDelegate) {
+        if CommandLine.arguments.contains("--modern") { ModernDemo.run(app); return }
         let a = AccountController(token: "demo.token", app: app, index: 0)
         app.accounts.append(a)
         let s = a.session
@@ -145,7 +147,7 @@ enum Demo {
             // A blocked user ("zed") talking in the group chat, and the Blocked Users window.
             let zed = id(7)
             s.inject("RELATIONSHIP_ADD", ["id": zed, "type": 2, "user": user(zed, "zed", "Zed")])
-            let g = a.openChat(s.findChannel(group)!)
+            guard let g = a.openChat(s.findChannel(group)!) else { return }
             g.add(["id": id(36), "channel_id": group, "author": ["id": zed, "username": "zed"], "content": "anyone up for a 1v1", "type": 0])
             g.add(["id": id(37), "channel_id": group, "author": ["id": ben], "content": "nope", "type": 0,
                    "referenced_message": ["id": id(36), "author": ["id": zed], "content": "anyone up for a 1v1"]])
@@ -158,7 +160,7 @@ enum Demo {
         }
 
         let c = s.findChannel(dm)!
-        let chat = a.openChat(c)
+        guard let chat = a.openChat(c) else { return }
         func msg(_ n: Int64, _ from: String, _ text: String, _ extra: JObj = [:]) -> JObj {
             var m: JObj = ["id": id(n), "channel_id": dm, "author": ["id": from], "content": text, "type": 0]
             for (k, v) in extra { m[k] = v }
