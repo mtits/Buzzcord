@@ -55,6 +55,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.social-networking</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Buzzcord uses the microphone for voice calls.</string>
+  <key>NSCameraUsageDescription</key><string>Buzzcord uses the camera for video calls, and only after you turn it on.</string>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
   <key>CFBundleURLTypes</key><array><dict>
     <key>CFBundleURLName</key><string>app.buzzcord.mac</string>
