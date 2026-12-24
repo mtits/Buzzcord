@@ -364,6 +364,15 @@ namespace Buzzcord
             Api.Patch("/users/@me/settings", Json.O("status", status)).ContinueWith(t => { var ignored = t.Exception; });
         }
 
+        // null or blank clears it.
+        public void SetCustomStatus(string text)
+        {
+            CustomStatusText = string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+            PushPresence();
+            Api.Patch("/users/@me/settings", Json.O("custom_status", CustomStatusText == null ? null : Json.O("text", CustomStatusText)))
+                .ContinueWith(t => { var ignored = t.Exception; });
+        }
+
         public void PushPresence()
         {
             if (Gateway.Connected) SendPresence();

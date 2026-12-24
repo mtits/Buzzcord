@@ -21,7 +21,7 @@ browser. Several accounts at once, rich presence on all of them, and voice calls
 **[app.marcturtal.com/buzzcord](https://app.marcturtal.com/buzzcord/)**.
 
 - Windows 10 or 11, 64-bit. Nothing to install: .NET Framework 4.8 is already part of Windows.
-- The captcha window uses Microsoft Edge WebView2, which comes with Windows 11 (on Windows 10 it arrives with Microsoft Edge).
+- The captcha window and the modern layout use Microsoft Edge WebView2, which comes with Windows 11 (on Windows 10 it arrives with Microsoft Edge).
 - **Buzzcord isn't code-signed yet** (it's a free hobby project, and certificates are expensive; free
   signing for open-source projects has been applied for). So Windows shows "Windows protected your PC" the
   first time: click **More info**, then **Run anyway**.
@@ -55,6 +55,7 @@ and `mac/PARITY.md` compares the two.
 
 - Captchas: when Discord asks for one (adding friends, messaging someone new...), Buzzcord shows it in a small window and sends the request once it's solved. That window uses Edge WebView2 (built into Windows 11); Microsoft's WebView2 libraries are in `lib\` and get copied next to the exe.
 
+- Two layouts: the classic buddy list with a window per chat, or a modern one with everything in one window (accounts, chats, servers and the conversation side by side, messages in bubbles). Options > Switch to the modern layout, and Settings > Look to switch back. Accounts and settings are shared, and nothing restarts.
 - Themes: Options > Theme (Match Windows, the default; Light, the classic look; or Dark). Windows switches live, title bars included.
 - Favorites: right-click any chat or server channel > Pin to Favorites. "Notify me about every message" follows a channel (a dot marks followed ones).
 - Mentions & notifications (bottom toolbar or Ctrl+M): Discord's own mentions inbox, plus a saved history of every alert Buzzcord showed (messages, mentions, friend requests, sign-ins, followed channels). Both read like a chat, newest at the bottom; "Show older mentions" at the top loads more above. Clicking a tray notification opens its chat.
@@ -128,6 +129,7 @@ It builds with the C# compiler that's part of Windows (.NET Framework 4.8): no S
 
 - `-Test` runs the offline self-test, and `-Live` adds checks against Discord that don't sign in (gateway handshake, QR login code).
 - `-Ui` renders the windows with made-up data into `bin\ui\*.png`.
+- The modern layout's page is in `ui\` and is built into the exe. To try it in a browser with made-up data, serve the repository folder (`python -m http.server`) and open `ui/dev.html`.
 - `-Sign` code-signs the exe (see [SIGNING.md](SIGNING.md)), and `-Package` makes the release zip in `dist\`.
 
 An unsigned build is blocked by Smart App Control, so `run.ps1` runs it inside PowerShell instead:

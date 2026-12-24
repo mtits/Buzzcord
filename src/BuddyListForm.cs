@@ -55,7 +55,7 @@ namespace Buzzcord
         ToolStripButton mentionsButton;
         AlertsForm alerts;
 
-        void ShowAlerts()
+        public void ShowAlerts()
         {
             if (alerts == null || alerts.IsDisposed)
             {
@@ -368,6 +368,7 @@ namespace Buzzcord
                 for (int i = 0; i < 3; i++) ((ToolStripMenuItem)theme.DropDownItems[i]).Checked = new[] { "system", "light", "dark" }[i] == Theme.Mode;
             };
             options.DropDownItems.Add(theme);
+            options.DropDownItems.Add("Switch to the &modern layout", null, (s, e) => app.SetLayout(true));
             options.DropDownItems.Add(TextSizeMenu());
             options.DropDownItems.Add("&Arrange groups...", null, (s, e) => ArrangeGroupsForm.Open(this));
             options.DropDownItems.Add("&Voice settings...", null, (s, e) => { using (var f = new VoiceSettingsForm()) f.ShowDialog(this); });
@@ -465,7 +466,7 @@ namespace Buzzcord
             return item;
         }
 
-        static void OpenFolder(string path)
+        internal static void OpenFolder(string path)
         {
             try
             {
@@ -479,10 +480,7 @@ namespace Buzzcord
         {
             string text = Prompt.Show(this, "Custom status", "What's on your mind? (leave empty to clear)", Session.CustomStatusText ?? "");
             if (text == null) return;
-            Session.CustomStatusText = text.Trim().Length == 0 ? null : text.Trim();
-            Session.PushPresence();
-            Session.Api.Patch("/users/@me/settings", Json.O("custom_status", Session.CustomStatusText == null ? null : Json.O("text", Session.CustomStatusText)))
-                .ContinueWith(t => { var ignored = t.Exception; });
+            Session.SetCustomStatus(text);
             header.Invalidate();
         }
 
@@ -545,7 +543,7 @@ namespace Buzzcord
             if (acts.Count > 0 && !hiddenByDiscord && Session.Broadcast != null && !recheck.Enabled) recheck.Start();
         }
 
-        void ExplainHiddenGame()
+        public void ExplainHiddenGame()
         {
             string text = Session.DiscordSharesGames == false
                 ? "Discord's own \"Share your detected activities with others\" setting is off for this account, so Discord removes your game before friends see it.\n\nTurn it on now?"
@@ -1401,6 +1399,14 @@ namespace Buzzcord
             string text = m.Str("content");
             if (string.IsNullOrEmpty(text) && m.Arr("attachments") != null && m.Arr("attachments").Count > 0) text = "(sent a file)";
 
+            if (app.Modern != null)
+            {
+                if (app.Modern.IsReading(Session, cid)) return;
+                Native.Flash(app.Modern);
+                // In front, the list already shows it; no pop-up on top of that.
+                Notifier.Alert(this, kind, title, text, cid, null, Form.ActiveForm != app.Modern, m.Str("id"));
+                return;
+            }
             if (chat != null)
             {
                 // The conversation is already open: flash it, ding if it's not in front.
@@ -1420,7 +1426,7 @@ namespace Buzzcord
 
         public void OpenChatById(string channelId)
         {
-            if (!Visible) Show();
+            if (!Visible && app.Modern == null) Show();
             var c = Session.FindChannel(channelId);
             if (c != null) OpenChat(c, true);
         }
@@ -1446,6 +1452,7 @@ namespace Buzzcord
         public void OpenChat(Channel c, bool activate)
         {
             if (c == null) return;
+            if (app.Modern != null) { app.Modern.OpenChat(Session, c.Id); return; }
             ChatForm chat;
             if (chats.TryGetValue(c.Id, out chat) && !chat.IsDisposed)
             {

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.IO.Pipes;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -48,6 +49,9 @@ namespace Buzzcord
             Check("Unfriend detection", UnfriendTest);
             Check("Group order", GroupOrderTest);
             Check("Playing now: friends in a game, by game", PlayingGroupTest);
+            Check("Modern layout: what the page is told", ModernModelTest);
+            Check("Modern layout: messages, escaped", ModernMessageTest);
+            Check("Modern layout: the page is inside the exe", ModernPageTest);
             Check("Auto-Away rules", AutoAwayTest);
             Check("Unread: never-opened DMs and message requests", UnreadRulesTest);
             Check("Notification reply targeting", ReplyTargetTest);
@@ -1364,6 +1368,133 @@ namespace Buzzcord
             return bmp;
         }
 
+        static string ModernModelTest()
+        {
+            var s = FakeSession();
+            var previews = new Dictionary<string, string> { { "500", "see you" } };
+            string sent = Json.Write(ModernModel.Account(s, previews, "900"));
+            Assert(sent.IndexOf("fake.token") < 0 && sent.IndexOf("mfa.") < 0, "the sign-in token never goes to the page");
+            var a = Json.ParseObj(sent);
+            Assert(a.Bool("ready") && a.Str("me") == "100" && a.Arr("friends").Count == 5, "me and friends");
+            Assert((string)a.Arr("incoming")[0] == "205" && (string)a.Arr("outgoing")[0] == "206", "friend requests");
+            var people = a.Obj("people");
+            Assert(people.Obj("200").Str("game") != null && people.Obj("203").Str("game") == null, "music isn't a game");
+            Assert(people.Obj("201").Str("line") == "brb eating" && people.Obj("202").Str("status") == "offline", "status lines");
+            var dm = a.Objs("chats").First(c => c.Str("id") == "500");
+            Assert(dm.Str("kind") == "dm" && dm.Str("user") == "200" && dm.Str("preview") == "see you" && dm.Bool("unread"), "the DM");
+            var items = a.Obj("guild").Objs("groups").SelectMany(g => g.Objs("items")).ToList();
+            Assert(items.Any(c => c.Str("id") == "911") && !items.Any(c => c.Str("id") == "913"), "a channel you can't see isn't listed");
+            var lounge = items.First(c => c.Str("id") == "914");
+            Assert(lounge.Str("kind") == "voice" && lounge.Objs("inside").Count() == 2, "who's in the voice channel");
+            Assert(items.First(c => c.Str("id") == "912").Bool("muted"), "muted channel");
+            var found = ModernModel.FindChannels(s, "CLIP", previews);
+            Assert(found.Count == 1 && ((JObj)found[0]).Str("id") == "912", "search by channel name");
+            Assert(ModernModel.FindChannels(s, "mods", previews).Count == 0, "search doesn't show hidden channels");
+            return sent.Length + " chars";
+        }
+
+        static string ModernMessageTest()
+        {
+            var s = FakeSession();
+            Func<JObj, JObj> sent = x => Json.ParseObj(Json.Write(ModernModel.Message(s, x)));   // as the page reads it
+            var m = sent(Json.O("id", "1300000000000000003", "channel_id", "911", "type", 0L,
+                "content", "<img src=x onerror=alert(1)> **hi** <@100> <#912> ||x|| [y](javascript:alert(1))", "mentions", new List<object> { Json.O("id", "100") },
+                "author", Json.O("id", "200", "username", "alyssa"),
+                "attachments", new List<object> { Json.O("id", "1", "filename", "SPOILER_a.png", "content_type", "image/png", "url", "https://cdn.discordapp.com/a.png", "proxy_url", "https://media.discordapp.net/a.png", "size", 1000L, "width", 4000L, "height", 1000L) },
+                "embeds", new List<object> { Json.O("type", "rich", "title", "T", "url", "javascript:alert(2)", "description", "<script>alert(3)</script>") }));
+            string html = m.Str("html"), all = Json.Write(m);
+            Assert(html.IndexOf("<img src=x") < 0 && html.IndexOf("&lt;img") >= 0, "tags are escaped: " + html);
+            Assert(html.IndexOf("href=\"javascript", StringComparison.OrdinalIgnoreCase) < 0, "no script links: " + html);
+            Assert(html.IndexOf("app://profile/100") >= 0 && html.IndexOf("app://channel/912") >= 0, "mentions open in the app: " + html);
+            Assert(m.Bool("ping") && !m.Bool("mine") && !m.Bool("canDelete"), "it pings me, and isn't mine");
+            var f = m.Objs("files").First();
+            Assert(f.Str("kind") == "image" && f.Bool("spoiler") && f.Long("w") > 0 && f.Long("w") < 1000, "picture fitted and hidden");
+            var e = m.Objs("embeds").First();
+            Assert(e.Str("url") == null && e.Str("html").IndexOf("<script") < 0, "previews are safe: " + Json.Write(e));
+            s.Inject("RELATIONSHIP_ADD", Json.O("id", "207", "type", 2L, "user", Json.O("id", "207", "username", "zedd")));
+            var b = sent(Json.O("id", "1300000000000000004", "channel_id", "501", "type", 0L, "content", "ok", "author", Json.O("id", "200", "username", "alyssa"),
+                "referenced_message", Json.O("id", "5", "content", "rude words", "author", Json.O("id", "207", "username", "zedd"))));
+            Assert(Json.Write(b).IndexOf("rude words") < 0, "a reply doesn't quote someone you blocked");
+            return all.Length + " chars";
+        }
+
+        static string ModernPageTest()
+        {
+            string index;
+            using (var r = new StreamReader(ModernForm.PageFile("index.html"))) index = r.ReadToEnd();
+            int n = 0;
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(index, "(?:src|href)=\"([^\"]+)\""))
+            {
+                using (var f = ModernForm.PageFile(m.Groups[1].Value)) Assert(f != null && f.Length > 100, m.Groups[1].Value + " is missing");
+                n++;
+            }
+            Assert(n >= 6, "index.html names " + n + " files");
+            Assert(ModernForm.PageFile("dev.html") == null && ModernForm.PageFile("dev-mock.js") == null, "the made-up data stays out of the app");
+            return n + " files";
+        }
+
+        // Waits until the page says yes, so a slow start isn't a failure.
+        static void PageWait(ModernForm w, string js, string what)
+        {
+            string got = "";
+            for (int i = 0; i < 60; i++)
+            {
+                var t = w.ScriptForTest(js);
+                while (!t.IsCompleted) Pump(20);
+                got = t.Result;
+                if (got == "true") return;
+                Pump(200);
+            }
+            throw new Exception("modern layout: " + what + " (" + got + ")");
+        }
+
+        // The same accounts in the modern window, then back.
+        static void RenderModern(AppContext app, Session s, string dir)
+        {
+            app.SetLayout(true);
+            var w = app.Modern;
+            w.WindowState = FormWindowState.Normal;
+            w.Location = new Point(60, 40);
+            w.Size = Dpi.S(1120, 760);
+            PageWait(w, "typeof acc === 'function' && !!acc() && acc().ready && document.querySelectorAll('#side .row').length > 5", "the list");
+            Pump(600);
+            Capture(w, Path.Combine(dir, "modern.png"));
+            w.OpenChat(s, "500");
+            PageWait(w, "!!CV && !!CV.c && CV.id === '500' && !CV.busy", "opening a chat");
+            string[] lines = { "hey are you on later?", "yeah after dinner **for sure** 😎", "bring the duo, we're 2 games from Immortal 🔥🔥", "check this clip https://example.com/clip", "> that ace was insane\nI know right `ez`" };
+            Func<string, List<JObj>> talk = ch =>
+            {
+                var l = new List<JObj>();
+                for (int i = 0; i < lines.Length; i++)
+                    l.Add(Json.O("id", (1300000000000000000L + (long)i * 50000000000L).ToString(), "channel_id", ch, "type", 0L, "content", lines[i], "author", i % 2 == 0 ? Json.O("id", "200", "username", "alyssa") : Json.O("id", "100", "username", "marc")));
+                return l;
+            };
+            w.InjectHistoryForTest(talk("500"));
+            PageWait(w, "document.querySelectorAll('.msg').length === 5 && document.querySelectorAll('.msg.out').length === 2", "messages, mine on the right");
+            // One arriving live, the way Discord sends it.
+            s.Inject("MESSAGE_CREATE", Json.O("id", "1300000300000000000", "channel_id", "500", "type", 0L, "content", "you there?", "author", Json.O("id", "200", "username", "alyssa")));
+            PageWait(w, "document.querySelectorAll('.msg').length === 6", "a new message");
+            s.Inject("MESSAGE_DELETE", Json.O("id", "1300000300000000000", "channel_id", "500"));
+            PageWait(w, "document.querySelectorAll('.msg').length === 5", "a deleted message");
+            Pump(500);
+            Capture(w, Path.Combine(dir, "modern-chat.png"));
+            Theme.ForceForTest(true);
+            PageWait(w, "document.documentElement.dataset.theme === 'dark'", "dark");
+            var ignored = w.ScriptForTest("openServer(acc(), '900')");
+            w.OpenChat(s, "911");
+            PageWait(w, "!!CV && !!CV.c && CV.id === '911' && !CV.busy && document.querySelectorAll('.chrow').length >= 3", "a server's channels");
+            w.InjectHistoryForTest(talk("911"));
+            Pump(800);
+            Capture(w, Path.Combine(dir, "modern-server-dark.png"));
+            Theme.ForceForTest(false);
+            PageWait(w, "document.documentElement.dataset.theme === 'light'", "light again");
+            // Back to classic from the page's own button, which closes the page that asked.
+            ignored = w.ScriptForTest("host('do', 'classic')");
+            for (int i = 0; i < 50 && app.Modern != null; i++) Pump(100);
+            Assert(app.Modern == null && w.IsDisposed && !ModernForm.Chosen, "back to the classic layout");
+            Assert(app.Windows[0].Visible, "the buddy list is back");
+        }
+
         static string RenderUi(string dir)
         {
             Directory.CreateDirectory(dir);
@@ -1563,6 +1694,7 @@ namespace Buzzcord
                     f.Close();
                     break;
                 }
+            RenderModern(app, s, dir);
             app.Windows.Remove(list);
             chat.Close();
             list.Exiting = true;

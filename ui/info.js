@@ -1,0 +1,94 @@
+'use strict';
+// Right side: who's here, one person, or a message search. Settings are at the end.
+
+const info = $('#info');
+let shown = null;     // { kind: 'chat' | 'person' | 'search', ... }
+
+function panel(title, ...body) { fill(info, h('header.chead', null, h('b.grow', null, title), iconBtn('close', 'Close', hideInfo)), h('div.infobody', null, body)); info.hidden = false; }
+function hideInfo() { const chat = shown && shown.kind === 'chat'; shown = null; info.hidden = true; if (chat) quiet(set('info', false)); }
+function toggleInfo() { if (!info.hidden && shown && shown.kind === 'chat') return hideInfo(); quiet(set('info', true)); showChatInfo(); }
+// Remembered from the last chat, but only where there's room beside the messages.
+function showInfoIfWanted() { shown = null; info.hidden = true; if (S.settings.info && innerWidth > 1200) showChatInfo(); }
+
+async function showChatInfo() {
+  const v = CV; if (!v || !v.c) return;
+  if (v.c.kind === 'dm') { shown = { kind: 'chat', person: v.c.user }; return drawPerson(v.acc, v.c.user); }
+  shown = { kind: 'chat' }; drawMembers();
+  const m = await host('members', v.a, v.id).catch(() => null); if (v === CV && m) { v.members = m; drawMembers(); }
+}
+function showPerson(a, id, guild) { if (!a) return; shown = { kind: 'person', person: id, guild }; drawPerson(a, id, guild); }
+
+// ---- Members ----
+
+function drawMembers() {
+  const v = CV; if (!shown || shown.kind !== 'chat' || shown.person || !v) return;
+  const m = v.members, a = v.acc, old = $('.infobody', info), top = old && shown.drawn ? old.scrollTop : 0;
+  panel(m ? m.title : 'Members', m ? m.groups.map(g => h('section', null, h('h3', null, g.name), g.people.map(p => h('button.row.slim', { type: 'button', onclick: () => showPerson(a, p.id, v.c.guild), oncontextmenu: e => personMenu(e, a, p.id, v.c.guild) },
+    withDot(avatar(p.id, p.name, p.pic, 32), p.status), h('span.mid', null, h('span.name' + (p.color ? '.role' : ''), { style: p.color ? '--c:' + css(p.color) : null }, p.name, p.bot && h('span.tag', null, 'App')), p.line && h('span.line' + (p.active ? '.playing' : ''), null, p.line)))))) : h('p.empty', null, 'Loading…'));
+  shown.drawn = true; $('.infobody', info).scrollTop = top;
+}
+on('members', m => { if (CV) { CV.members = m || CV.members; drawMembers(); } });
+
+// ---- One person ----
+
+let ticking = 0;
+async function drawPerson(a, id, guild) {
+  const want = shown, p = await host('person', a.key, id).catch(() => null); if (want !== shown || !p) return;
+  const act = p.activity, since = h('small'), line = act && act.end > act.start && act.start ? h('i') : null;
+  const tick = () => {
+    if (!act || !act.start) return;
+    const now = Date.now() - act.start; since.textContent = line ? clock(Math.min(now, act.end - act.start) / 1000) + ' of ' + clock((act.end - act.start) / 1000) : 'for ' + clock(now / 1000);
+    if (line) line.style.width = Math.min(100, now * 100 / (act.end - act.start)) + '%';
+  };
+  clearInterval(ticking); tick(); if (act && act.start) ticking = setInterval(tick, 1000);
+  const rel = p.relation, here = shown.kind === 'chat', do_ = (fn, done) => async () => { await say(fn, a.key, id).then(() => done && toast(done), () => { }); };
+  panel(here ? 'Profile' : p.name, h('div.pcard', null, withDot(avatar(id, p.name, p.pic, 96), p.status), h('h2', null, p.name), h('span.dim', null, '@' + p.user), h('span', null, STATUS[p.status], p.line && !p.active ? ', ' + p.line : '')),
+    act && h('div.setbox.actcard', null, act.pic ? h('span.art', null, h('img', { src: act.pic, alt: '' }), act.small && h('img.small', { src: act.small, alt: '' })) : null, h('div', null, h('b', null, act.title), act.lines.map(t => h('div', null, t)), since, line && h('div.progress', null, line))),
+    h('div.acts', null, !here && !p.me && btn('Message', () => openPerson(a, id), 'primary'), btn('Full profile', () => host('profile', a.key, id, guild || null)), rel === 3 && btn('Accept request', do_('accept')), rel === 0 && !p.me && btn('Add friend', do_('accept', 'Friend request sent.')), iconBtn('dots', 'More', e => personMenu(e, a, id, guild))),
+    h('dl', null, h('dt', null, 'On Discord since'), h('dd', null, p.since), rel === 1 && [h('dt', null, 'Friends'), h('dd', null, 'Yes')], rel === 2 && [h('dt', null, 'Blocked'), h('dd', null, 'Yes')], rel === 4 && [h('dt', null, 'Friend request'), h('dd', null, 'Sent')]));
+}
+// The person's own row changed: status, game or friendship.
+function refreshPerson() {
+  if (!shown || !shown.person || info.hidden) return;
+  const a = acc(), now = JSON.stringify([person(a, shown.person), a.friends.includes(shown.person), a.blocked.includes(shown.person), a.incoming.includes(shown.person), a.outgoing.includes(shown.person)]);
+  if (shown.sig && shown.sig !== now) drawPerson(a, shown.person, shown.guild);
+  shown.sig = now;
+}
+
+// ---- Searching messages ----
+
+function searchChat() {
+  const v = CV; if (!v) return; shown = { kind: 'search' };
+  const q = h('input', { type: 'search', placeholder: 'Words to look for', 'aria-label': 'Search messages' }), out = h('div'), wide = v.c.kind === 'channel' ? toggle('Search the whole server', false, () => q.value.trim() && go(0)) : null;
+  const go = async from => {
+    const t = q.value.trim(); if (!t) return;
+    if (!from) fill(out, h('p.empty', null, 'Searching…'));
+    try {
+      const r = await host('search', v.a, v.id, t, !!(wide && wide.input.checked), from); if (!from) fill(out, h('p.dim', null, r.total ? plural(r.total, 'result') : 'Nothing found.'));
+      const more = $('.moreb', out); if (more) more.remove();
+      add(out, r.hits.map(m => h('button.row.hit', { type: 'button', onclick: () => m.where ? openChat(v.a, m.channel, true, m.id) : v.goTo(m.id) }, avatar(m.by, m.name, m.pic, 32), h('span.mid', null, h('span.top', null, h('span.name', null, m.name), m.where && h('small.where', null, m.where), h('span.grow'), h('time', null, shortTime(timeOf(m.id)))), h('span.hittext', null, m.plain)))));
+      if (r.next < r.total && r.hits.length) add(out, [btn('Show more', () => go(r.next), 'link.moreb')]);
+    } catch (e) { fill(out, h('p.empty', null, e.message)); }
+  };
+  q.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(0); } };
+  panel('Search in ' + (v.c.kind === 'channel' ? '#' + v.c.name : chatTitle(v.acc, v.chat)), h('div', null, q, wide, h('small', null, 'Press Enter to search.')), out); q.focus();
+}
+
+// ---- Settings ----
+
+function settingsDialog() {
+  const s = S.settings, t = (label, key, note) => toggle(label, s[key], on => quiet(say('set', key, on ? '1' : '0')), note), pick = (label, key, items, now) => { const e = h('select', { onchange: () => quiet(say('set', key, e.value)) }, items.map(([v, n]) => h('option', { value: v, selected: String(v) === String(now) }, n))); return field(label, e); };
+  const open = (label, what) => btn(label, () => { if (what !== 'classic') return host('do', what); l.close(); host('do', what); });
+  const pages = {
+    Look: () => [pick('Theme', 'theme', [['system', 'Match Windows'], ['light', 'Light'], ['dark', 'Dark']], s.theme), h('h3', null, 'Layout'), h('p', null, 'You’re using the modern layout. The classic one has a small buddy list and a window for each chat. Your accounts and settings stay the same in both.'), h('div.acts', null, open('Switch to the classic layout', 'classic'), open('Arrange groups…', 'arrange'))],
+    Notifications: () => [t('Play sounds', 'Sounds'), t('Tell me when friends sign in', 'SignInAlerts'), t('Quiet while gaming', 'QuietWhileGaming', 'No pop-ups or sounds while a game runs.'), h('p.dim', null, 'Set your status to Busy to silence everything.'),
+      h('h3', null, 'Away'), pick('Show me as away', 'away', s.awayChoices.map(n => [n, n ? 'After ' + n + ' minutes idle' : 'Never']), s.away), t('Also when Windows is locked', 'awayLocked')],
+    Saving: () => [t('Save files from direct messages', 'AutoSaveDMs'), t('Save files from group chats', 'AutoSaveGroups'), t('Save full-size profile pictures', 'AutoSaveAvatars'), t('Keep a text log of direct messages and groups', 'ArchiveChats'), h('p.dim', null, 'Saved to ' + s.saveFolder), h('div.acts', null, open('Change folder…', 'saveFolder'), acc() && acc().ready && btn('Open folder', () => host('savedAll', S.cur)))],
+    General: () => [t('Start with Windows', 'startup'), t('Update Buzzcord automatically', 'AutoUpdate'), t('Detect running games', 'DetectGames'), h('div.acts', null, open('Voice settings…', 'voice'), open('Keyboard shortcut…', 'hotkey'), open('Rich presence status', 'presence'))],
+    About: () => [h('p', null, 'Buzzcord ' + s.version + ', a messenger for Discord. It isn’t made or approved by Discord.'), h('div.acts', null, open('Check for updates', 'update'), open('About', 'about'), open('Donate', 'donate'), open('Open log folder', 'log'), open('Exit Buzzcord', 'exit'))]
+  };
+  const tabsBox = h('div.tabs'), body = h('div.setpage'), show = name => { for (const b of tabsBox.children) b.setAttribute('aria-pressed', String(b.textContent === name)); fill(body, pages[name]()); };
+  add(tabsBox, Object.keys(pages).map(n => h('button.tab', { type: 'button', onclick: () => show(n) }, n)));
+  const l = dialog('Settings', [tabsBox, body], [], { wide: true }); l.refresh = () => show([...tabsBox.children].find(b => b.getAttribute('aria-pressed') === 'true').textContent); settingsOpen = l; show('Look');
+}
+let settingsOpen = null;
