@@ -101,7 +101,8 @@ namespace Buzzcord
         }
         public bool Encrypted { get { return conn != null && conn.Dave.ProtocolVersion > 0 && conn.Dave.Established; } }
         // Connected, but the end-to-end group isn't set up yet: no one can hear anyone until it is.
-        public bool Securing { get { return Connected && conn != null && conn.Dave.ProtocolVersion > 0 && !conn.Dave.Established; } }
+        // Alone in the call there's nothing to set up: Discord makes the group when a second person joins.
+        public bool Securing { get { return Connected && conn != null && conn.Dave.ProtocolVersion > 0 && !conn.Dave.Established && Participants.Count > 1; } }
         public string PrivacyCode { get { return conn != null ? conn.Dave.PrivacyCode : null; } }
 
         public string Title

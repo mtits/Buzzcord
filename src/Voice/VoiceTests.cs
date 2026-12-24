@@ -291,12 +291,19 @@ namespace Buzzcord
                 server.Expect(1);
                 var key = new List<object>();
                 for (int i = 0; i < 32; i++) key.Add((long)i);
-                server.SendJson(4, Json.O("mode", VoiceConnection.Mode, "secret_key", key, "dave_protocol_version", 0L));
+                server.SendJson(4, Json.O("mode", VoiceConnection.Mode, "secret_key", key, "dave_protocol_version", 1L));
                 Assert(join.Wait(5000), "join never finished");
                 var call = VoiceManager.Current;
                 for (int i = 0; i < 100 && !call.Connected; i++) Thread.Sleep(50);
                 Assert(call.Connected && call.State == "Voice connected", "not connected: " + call.State);
                 Assert(call.Participants.Contains("100") && call.Participants.Contains("200"), "participants: " + string.Join(",", call.Participants));
+                // Keys need a second person: with others there it's "securing", alone it's just connected.
+                Assert(call.Securing, "others are here and there are no keys yet, but it doesn't say so");
+                var others = call.Participants.FindAll(id => id != "100");
+                foreach (var id in others) s.Inject("VOICE_STATE_UPDATE", Json.O("user_id", id, "channel_id", null, "guild_id", "900", "session_id", "x" + id));
+                Assert(!call.Securing, "says it's securing a call with nobody else in it");
+                foreach (var id in others) s.Inject("VOICE_STATE_UPDATE", Json.O("user_id", id, "channel_id", "914", "guild_id", "900", "session_id", "x" + id));
+                Assert(call.Securing, "someone joined and there are no keys yet, but it doesn't say so");
                 server.SendJson(5, Json.O("user_id", "200", "ssrc", 99L, "speaking", 1L));
                 for (int i = 0; i < 100 && !call.IsSpeaking("200"); i++) Thread.Sleep(50);
                 Assert(call.IsSpeaking("200"), "speaking indicator");
