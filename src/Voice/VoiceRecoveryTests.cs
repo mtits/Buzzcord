@@ -63,12 +63,14 @@ namespace Buzzcord
             public string Endpoint { get { return "ws://127.0.0.1:" + ((IPEndPoint)servers[Server].LocalEndpoint).Port; } }
 
             // The main gateway: answers a join or leave the way Discord does.
+            public volatile int DeafJoins;   // this many joins get no answer
             void Sent(JObj p)
             {
                 if (Online && p.Long("op") >= 18) Task.Run(() => Stream(p.Long("op"), p.Obj("d")));
                 if (!Online || p.Long("op") != 4) return;
                 string channel = p.Obj("d").Str("channel_id");
                 if (channel == null) Leaves++; else Joins++;
+                if (channel != null && DeafJoins > 0) { DeafJoins--; return; }
                 VoiceState now;
                 Session.VoiceStates.TryGetValue("100", out now);
                 if (channel != null && now != null && now.ChannelId == channel) return;   // already there: Discord says nothing
@@ -374,6 +376,19 @@ namespace Buzzcord
                 d.State(null);   // Discord noticed we were gone, and says so once we're back
                 d.Online = true;
                 Until("not back after the outage", 25, () => Up(call));
+            });
+        }
+
+        // Hung up and called again at once: Discord sometimes never answers that join.
+        static string VoiceRejoinTest()
+        {
+            return InCall((d, call) =>
+            {
+                var lounge = call.Channel;
+                call.Leave();
+                d.DeafJoins = 1;
+                var again = VoiceManager.Join(d.Session, lounge);
+                Until("the unanswered join was never asked again", 8, () => VoiceManager.Current != null && Up(VoiceManager.Current));
             });
         }
 
