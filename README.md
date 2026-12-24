@@ -1,13 +1,33 @@
-# Buzzcord
+<h1><img src="assets/buzzcord-modern.svg" alt="" width="40" align="center"> Buzzcord</h1>
 
-**A lightweight, old-school messenger for Discord.** Buddy list, IM windows, BUZZ!, smileys and the
-yellow-and-purple look of the classic messengers, with plain Windows controls instead of a 400 MB
-browser. Several accounts at once, rich presence on all of them, voice and video calls.
+**A lightweight messenger for Discord.** On Windows, choose the modern layout, with everything in one
+window, or the classic one, with a buddy list and an IM window per chat. Several accounts at once, rich
+presence on all of them, BUZZ!, and voice and video calls.
 
 <p align="center">
-  <img src="assets/screens/buddylist.png" alt="Buzzcord buddy list" width="300">
-  <img src="assets/screens/chat.png" alt="A Buzzcord IM window" width="480">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screens/modern-chat-dark.webp">
+    <img src="assets/screens/modern-chat-light.webp" alt="Buzzcord's modern layout: accounts, chats, a conversation in bubbles and a friend's profile in one window" width="860">
+  </picture>
 </p>
+
+<details>
+<summary><b>More screenshots</b>: a server in the modern layout, and the classic look</summary>
+<br>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screens/modern-server-dark.webp">
+    <img src="assets/screens/modern-server-light.webp" alt="A server in the modern layout, with its channels, chat and members" width="860">
+  </picture>
+</p>
+<p align="center">
+  <img src="assets/screens/buddylist.png" alt="The classic buddy list" width="280">
+  <img src="assets/screens/chat.png" alt="A classic IM window" width="480">
+</p>
+</details>
+
+The classic layout is the default. **Options > Switch to the modern layout** changes it, and
+**Settings > Look** switches back. The Mac app has the classic look.
 
 > [!WARNING]
 > **Buzzcord is unofficial.** It isn't made, endorsed or supported by Discord Inc. Discord's Terms of
