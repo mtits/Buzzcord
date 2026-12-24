@@ -7,6 +7,8 @@
 - `src\Voice\CallVideo.cs`: the camera on the call's own connection, and one more connection for each screen share (Discord calls them streams: gateway ops 18, 19, 20 and 22).
 - Tested against a fake server with packet loss, resumes, new sessions and dropped shares, and with Edge's pretend camera and screen in the real window (`build.ps1 -Ui`). **Not yet tested with Discord's own servers and apps.**
 
+**Video on the Mac (2026-12-25):** the same packets and encryption in Swift (`mac/Sources/Buzzcord/Voice`, `Call`), with AVFoundation, ScreenCaptureKit and VideoToolbox instead of a web page. Tested against a fake server with made-up pictures. **Not yet tested with Discord's own servers and apps.**
+
 **Status (2026-11-01):** phases 0–3 are done and pass all their self-tests:
 - the official MLS test vectors in `testdata\mls`;
 - a full call against a fake voice server on localhost;

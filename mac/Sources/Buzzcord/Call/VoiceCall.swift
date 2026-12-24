@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import Combine
+import os
 
 // The one call Buzzcord is in, across all accounts (there's only one mic). Joining another
 // call, on any account, leaves this one first.
@@ -8,22 +9,31 @@ import Combine
 final class VoiceManager: ObservableObject {
     static let shared = VoiceManager()
     @Published private(set) var current: VoiceCall?
+    static var quiet = false   // tests and the demo: no audio devices, sounds or alerts
 
     func isIn(_ s: Session, _ channelId: String) -> Bool { current?.session === s && current?.channel.id == channelId }
 
     // Joins a server voice channel, or a DM/group call (ringing the others if nobody's in it yet).
-    func join(_ account: AccountController, _ channel: Channel) {
-        if isIn(account.session, channel.id) { return }
-        current?.leave()
+    // `then` runs once Discord has let us in.
+    func join(_ account: AccountController, _ channel: Channel, then: ((VoiceCall) -> Void)? = nil) {
         Task {
+            await join(account.session, channel, account)
+            if let current, isIn(account.session, channel.id) { then?(current) }
+        }
+    }
+
+    func join(_ session: Session, _ channel: Channel, _ account: AccountController? = nil) async {
+        if isIn(session, channel.id) { return }
+        current?.leave()
+        if !VoiceManager.quiet {
             guard await VoiceManager.micAllowed() else {
                 showError("Buzzcord needs the microphone for calls. Allow it in System Settings > Privacy & Security > Microphone, then try again.")
                 return
             }
-            let call = VoiceCall(account: account, channel: channel)
-            current = call
-            call.connect()
         }
+        let call = VoiceCall(session: session, channel: channel, account: account)
+        current = call
+        await call.connect()
     }
 
     func leave() { current?.leave() }
@@ -31,6 +41,8 @@ final class VoiceManager: ObservableObject {
     func ended(_ call: VoiceCall) {
         if current === call { current = nil }
     }
+
+    func pretend(_ call: VoiceCall) { current = call }
 
     static func micAllowed() async -> Bool {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
@@ -59,13 +71,13 @@ final class VoiceManager: ObservableObject {
         audio.inputGain = Float(gainPercent) / 100
     }
 
-    static func sound(_ name: String) { Notifier.play(name) }
+    static func sound(_ name: String) { if !quiet { Notifier.play(name) } }
 }
 
 @MainActor
 final class VoiceCall: ObservableObject {
     let session: Session
-    let channel: Channel
+    @Published private(set) var channel: Channel
     weak var account: AccountController?
     @Published var state = "Connecting..."
     @Published var error: String?
@@ -76,24 +88,27 @@ final class VoiceCall: ObservableObject {
     @Published private(set) var tick = 0   // speaking indicators and DAVE state
 
     private var speaking: Set<UInt64> = []
-    private var conn: VoiceConnection?
-    private var audio: AudioEngine?
-    private var ended = false
+    private(set) var conn: VoiceConnection?
+    private(set) lazy var video = CallVideo(self)
+    private let onAir = OSAllocatedUnfairLock<VoiceConnection?>(initialState: nil)   // conn, for the audio thread
+    private(set) var audio: AudioEngine?
+    private(set) var ended = false
     private var poll: Timer?
 
-    init(account: AccountController, channel: Channel) {
-        self.account = account
-        session = account.session
+    init(session: Session, channel: Channel, account: AccountController? = nil) {
+        self.session = session
         self.channel = channel
+        self.account = account
         muted = VoiceManager.joinMuted
     }
 
     var guildId: String? { channel.guildId }
-    var connected: Bool { (conn?.isReady ?? false) && !ended }
-    var encrypted: Bool { conn.map { $0.dave.protocolVersion > 0 && $0.dave.established } ?? false }
+    var connected: Bool { ready && !ended }
+    var encrypted: Bool { pretending || conn.map { $0.dave.protocolVersion > 0 && $0.dave.established } == true }
     // Connected, but the end-to-end group isn't set up yet: no one can hear anyone until it is.
-    var securing: Bool { connected && (conn.map { $0.dave.protocolVersion > 0 && !$0.dave.established } ?? false) }
-    var privacyCode: String? { conn?.dave.privacyCode }
+    // Alone in the call there's nothing to set up: Discord makes the group when a second person joins.
+    var securing: Bool { connected && participants.count > 1 && (conn.map { $0.dave.protocolVersion > 0 && !$0.dave.established } ?? false) }
+    var privacyCode: String? { pretendCode ?? conn?.dave.privacyCode }
 
     var title: String {
         if channel.isPrivate { return "Call with " + session.title(channel) }
@@ -113,55 +128,140 @@ final class VoiceCall: ObservableObject {
         return speaking.contains(u) || (audio?.isPlaying(u) ?? false)
     }
 
-    func connect() {
-        Task {
-            do {
-                let startCall = channel.isPrivate && session.voiceMembers(channel.id).isEmpty
-                let server = try await session.joinVoice(guildId: guildId, channelId: channel.id, selfMute: muted, selfDeaf: deafened)
-                if ended { session.setVoice(guildId: guildId, channelId: nil, selfMute: false, selfDeaf: false); return }
-                if startCall { try? await session.ringCall(channel.id) }
-                guard let me = session.me, let uid = UInt64(me.id), let cid = UInt64(channel.id) else { return }
-                let c = VoiceConnection(endpoint: server.endpoint, serverId: server.serverId, userId: uid, channelId: cid, sessionId: server.sessionId, token: server.token)
-                let a = AudioEngine()
-                a.muted = muted
-                a.deafened = deafened
-                VoiceManager.apply(a)
-                for id in session.voiceMembers(channel.id) {
-                    if let u = UInt64(id) { a.setVolume(u, Float((Prefs.d.object(forKey: "VoiceVolume." + id) as? NSNumber)?.intValue ?? 100) / 100) }
-                }
-                a.onFrame = { [weak c] f in c?.sendOpus(f) }
-                a.onTransmitting = { [weak self, weak c] t in
-                    c?.setSpeaking(t)
-                    DispatchQueue.main.async { self?.meTalking = t }
-                }
-                c.onOpus = { [weak a] u, seq, f in a?.receive(u, seq, f) }
-                c.onReady = { [weak self] in DispatchQueue.main.async { self?.ready() } }
-                c.onState = { [weak self] st in DispatchQueue.main.async { if let self, !self.ended, st != "Connected" { self.state = st } } }
-                c.onClosed = { [weak self] code in DispatchQueue.main.async { self?.end(code == 4014 ? "Disconnected (removed from the call)" : "Disconnected") } }
-                c.onPing = { [weak self] ms in DispatchQueue.main.async { self?.pingMs = ms } }
-                c.onSpeaking = { [weak self] u, on in DispatchQueue.main.async { if on { self?.speaking.insert(u) } else { self?.speaking.remove(u) }; self?.tick += 1 } }
-                c.onUserLeft = { [weak self, weak a] u in a?.removeUser(u); DispatchQueue.main.async { self?.speaking.remove(u); self?.tick += 1 } }
-                c.dave.onStateChanged = { [weak self] in DispatchQueue.main.async { self?.tick += 1 } }
-                conn = c
-                audio = a
-                c.start()
-            } catch {
-                Log.write("voice join: \(error.localizedDescription)")
-                end("Couldn't join: " + error.localizedDescription)
+    // MARK: - staying connected
+    // A call lasts until the user leaves, Discord removes us, or five minutes pass without a
+    // connection. Whatever else happens, the answer is the same: ask Discord for a new voice
+    // session and connect to it. `line` counts sessions, so news about an old one is ignored.
+
+    static let giveUp: TimeInterval = 300, settled: TimeInterval = 30
+    private var line = 0, tries = 0, repairs = 0
+    private var lostAt = Date.distantPast, readyAt: Date?
+    private var ready = false, online = false   // the voice connection has a session; and it's answering right now
+    private(set) var server: VoiceServer?
+
+    func connect() async {
+        Log.write("call: joining " + (channel.isPrivate ? "a private call" : "a voice channel"))
+        session.onVoiceNews = { [weak self] news in
+            guard let self, !self.ended else { return }
+            switch news {
+            case .moved(let to): self.moved(to)
+            case .forgotten: Log.write("call: the main connection started over"); self.redial()
+            case .removed: self.removed()
+            case .stream(let what, let d): self.video.onStream(what, d)
             }
+        }
+        let startCall = channel.isPrivate && session.voiceMembers(channel.id).isEmpty
+        let a = AudioEngine()
+        audio = a
+        a.muted = muted
+        a.deafened = deafened
+        VoiceManager.apply(a)
+        for id in session.voiceMembers(channel.id) { if let u = UInt64(id) { a.setVolume(u, Float(volume(id)) / 100) } }
+        a.onFrame = { [onAir] f in onAir.withLock { $0 }?.sendOpus(f) }
+        a.onTransmitting = { [weak self, onAir] t in
+            onAir.withLock { $0 }?.setSpeaking(t)
+            DispatchQueue.main.async { self?.meTalking = t }
+        }
+        a.onRestart = { [weak self] in self?.describeAudio() }
+        line += 1
+        let mine = line
+        do {
+            try await join(mine)
+            if ended { return }
+            if startCall {
+                do { try await session.ringCall(channel.id) } catch { Log.write("ring: \(error.localizedDescription)") }
+            }
+        } catch {
+            if ended || mine != line { return }
+            session.setVoice(guildId: guildId, channelId: nil, selfMute: false, selfDeaf: false)
+            end("Couldn't join: " + error.localizedDescription)
         }
     }
 
-    private func ready() {
-        guard !ended else { return }
+    // Asks Discord to let us in, and connects.
+    private func join(_ mine: Int) async throws {
+        let asked = (muted, deafened, video.cameraOn)
+        let found = try await session.joinVoice(guildId: guildId, channelId: channel.id, selfMute: muted, selfDeaf: deafened) { !self.ended && mine == self.line }
+        if ended || mine != line { return }
+        open(found)
+        if asked != (muted, deafened, video.cameraOn) { update() }   // a button was clicked before Discord answered
+    }
+
+    func changed() { tick += 1 }
+
+    // The demo's call: it looks connected and reaches nobody.
+    private var pretendCode: String?
+    var pretending: Bool { pretendCode != nil }
+
+    func pretend(_ code: String, talking: Set<UInt64>) {
+        pretendCode = code
+        speaking = talking
+        ready = true
         state = "Voice connected"
-        audio?.onRestart = { [weak self] in self?.describeAudio() }
-        do {
-            try audio?.start()
+        pingMs = 24
+    }
+
+    private func use(_ c: VoiceConnection?) {
+        conn?.stop()
+        conn = c
+        onAir.withLock { $0 = c }
+        video.wires.set { $0.camera = c }
+        ready = false
+        online = false
+        speaking.removeAll()
+    }
+
+    // Connects to a voice server, instead of the one we had if any.
+    private func open(_ to: VoiceServer) {
+        guard let uid = UInt64(session.me?.id ?? ""), let cid = UInt64(channel.id) else { return }
+        line += 1
+        let mine = line
+        server = to
+        let c = VoiceConnection(endpoint: to.endpoint, serverId: to.serverId, userId: uid, group: cid, sessionId: to.sessionId, token: to.token,
+                                video: video.refused ? nil : .camera)
+        let now: (@escaping @MainActor (VoiceCall) -> Void) -> Void = { [weak self] what in
+            DispatchQueue.main.async { if let self, !self.ended, mine == self.line { what(self) } }
+        }
+        c.onOpus = { [audio] u, seq, f in audio?.receive(u, seq, f) }
+        c.onReady = { [weak c] in
+            let canSend = c?.video?.canSend ?? false
+            now { $0.nowReady(canSend) }
+        }
+        c.onState = { st in
+            now {
+                $0.online = st == "Connected"
+                $0.state = $0.online ? $0.connectedState : $0.readyAt == nil ? st : "Reconnecting..."
+            }
+        }
+        c.onClosed = { code in
+            now {
+                if !$0.ready && code >= 4000 { $0.video.failed() }
+                $0.lost(code)
+            }
+        }
+        if let v = c.video {
+            video.wires.connect(v)
+            v.onChanged = { now { $0.changed() } }
+        }
+        c.onPing = { ms in now { $0.pingMs = ms } }
+        c.onSpeaking = { u, on in now { if on { $0.speaking.insert(u) } else { $0.speaking.remove(u) }; $0.tick += 1 } }
+        c.onUserLeft = { [audio] u in audio?.removeUser(u); now { $0.speaking.remove(u); $0.tick += 1 } }
+        c.onKeysChanged = { now { $0.tick += 1 } }
+        use(c)
+        c.start()
+    }
+
+    private func nowReady(_ canSendVideo: Bool) {
+        let first = readyAt == nil
+        ready = true
+        readyAt = Date()
+        Log.write(first ? "call: connected" : "call: connected again")
+        if meTalking { conn?.setSpeaking(true) }
+        if let conn { video.again(conn, canSend: canSendVideo, first: first) }
+        if !first { return }
+        if !VoiceManager.quiet {
+            do { try audio?.start() } catch { Log.write("audio: \(error.localizedDescription)") }
             describeAudio()
-        } catch {
-            self.error = error.localizedDescription
-            Log.write("audio: \(error.localizedDescription)")
         }
         VoiceManager.sound("Tink")
         // Speaking rings come from the audio as well as op 5; refresh them a few times a second.
@@ -169,6 +269,68 @@ final class VoiceCall: ObservableObject {
             Task { @MainActor in self?.tick += 1 }
         }
     }
+
+    private func lost(_ code: Int) {
+        Log.write("call: lost the voice session (code \(code))")
+        let mine = line
+        state = "Reconnecting..."
+        // Connected but silent: worth starting over, but not forever if someone else's app is at fault.
+        if code == -1 {
+            repairs += 1
+            if repairs > 5 { leave("Disconnected (the call's audio couldn't be repaired)"); return }
+        }
+        guard code == 4014 || code == 4022 else { redial(); return }
+        Task {
+            // Removed, moved, or the call is over. The main gateway says which, a moment before or after.
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if ended || mine != line { return }
+            if session.gateway.connected && !session.inVoice(channel.id) { end(code == 4014 ? "Disconnected (removed from the call)" : "The call ended") } else { redial() }
+        }
+    }
+
+    private func redial() {
+        line += 1
+        let mine = line
+        use(nil)
+        state = "Reconnecting..."
+        if tries == 0 || readyAt.map({ $0 > lostAt && Date().timeIntervalSince($0) > VoiceCall.settled }) == true { tries = 0; lostAt = Date() }
+        Task {
+            while true {
+                try? await Task.sleep(nanoseconds: UInt64(min(15000, 500 << min(tries, 5))) * 1_000_000)
+                tries += 1
+                if ended || mine != line { return }
+                if Date().timeIntervalSince(lostAt) > VoiceCall.giveUp { leave("Disconnected (no connection for five minutes)"); return }
+                do {
+                    Log.write("call: joining again, try \(tries)")
+                    try await join(mine)
+                    return
+                } catch {
+                    if ended || mine != line { return }
+                    Log.write("call: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    private func moved(_ to: VoiceServer) {
+        if let server, to.token == server.token, to.endpoint == server.endpoint, to.channelId == channel.id { return }
+        Log.write("call: Discord moved it to another " + (to.channelId == channel.id ? "server" : "channel"))
+        channel = session.findChannel(to.channelId) ?? channel
+        state = "Reconnecting..."
+        open(to)
+    }
+
+    private func removed() {
+        // While our own connection is down this only says Discord noticed; redial takes care of it.
+        guard online else { return }
+        let mine = line
+        Task {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if !ended && mine == line && !session.inVoice(channel.id) { end("Disconnected (removed from the call)") }
+        }
+    }
+
+    // MARK: - controls
 
     func setMuted(_ m: Bool) {
         muted = m
@@ -182,15 +344,18 @@ final class VoiceCall: ObservableObject {
         update()
     }
 
-    private func update() {
+    func update() {
         audio?.muted = muted
         audio?.deafened = deafened
-        if !ended { session.setVoice(guildId: guildId, channelId: channel.id, selfMute: muted, selfDeaf: deafened) }
+        if !ended && conn != nil { session.setVoice(guildId: guildId, channelId: channel.id, selfMute: muted, selfDeaf: deafened) }
     }
 
     func setVolume(_ userId: String, _ percent: Int) {
         Prefs.set("VoiceVolume." + userId, percent)
-        if let u = UInt64(userId) { audio?.setVolume(u, Float(percent) / 100) }
+        if let u = UInt64(userId) {
+            audio?.setVolume(u, Float(percent) / 100)
+            video.setVolume(u, Float(percent) / 100)
+        }
     }
 
     func volume(_ userId: String) -> Int { (Prefs.d.object(forKey: "VoiceVolume." + userId) as? NSNumber)?.intValue ?? 100 }
@@ -209,26 +374,41 @@ final class VoiceCall: ObservableObject {
 
     private func describeAudio() {
         guard let a = audio, !ended else { return }
-        state = a.echoCancellation ? "Voice connected" : "Voice connected (no echo cancellation: use headphones)"
         audioInfo = [a.usingInput?.name, a.usingOutput?.name].compactMap { $0 }.joined(separator: " → ")
             + (a.echoCancellation ? ", echo cancellation on" : ", echo cancellation off")
-        if !a.note.isEmpty { self.error = nil; state = a.note }
+        error = a.problem
+        if online { state = connectedState }
     }
 
-    func leave() {
+    private var connectedState: String {
+        guard let a = audio, a.usingInput != nil || a.usingOutput != nil else { return "Voice connected" }
+        if !a.note.isEmpty { return a.note }
+        return a.echoCancellation ? "Voice connected" : "Voice connected (no echo cancellation: use headphones)"
+    }
+
+    func leave() { leave("Disconnected") }
+
+    private func leave(_ why: String) {
         if ended { return }
         session.setVoice(guildId: guildId, channelId: nil, selfMute: false, selfDeaf: false)
-        end("Disconnected")
+        end(why)
     }
 
     private func end(_ why: String) {
         if ended { return }
         ended = true
         state = why
+        Log.write("call: " + why)
+        session.onVoiceNews = nil
+        video.end()
+        session.voiceOver()
         poll?.invalidate()
-        conn?.stop()
+        use(nil)
         audio?.stop()
-        if why.hasPrefix("Couldn't") { error = why; showError(why, title: "Voice") }
+        if why.hasPrefix("Couldn't") {
+            error = why
+            if !VoiceManager.quiet { showError(why, title: "Voice") }
+        }
         VoiceManager.sound("Bottle")
         VoiceManager.shared.ended(self)
     }

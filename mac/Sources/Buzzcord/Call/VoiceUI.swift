@@ -3,7 +3,7 @@ import CoreAudio
 import SwiftUI
 
 // The voice bar at the bottom of the buddy list: who's in the call (green ring = talking),
-// Mute, Deafen and Leave, the lock with the voice privacy code, and the ping.
+// Mute, Deafen and Leave, the camera and screen, the lock with the voice privacy code, and the ping.
 struct VoiceBarHost: View {
     @ObservedObject var manager = VoiceManager.shared
     let session: Session
@@ -50,6 +50,7 @@ struct VoiceBar: View {
                         RemoteImage(url: call.session.user(id).avatarUrl(64), corner: 13)
                             .frame(width: 26, height: 26)
                             .overlay(Circle().stroke(talking ? Color.green : Color.clear, lineWidth: 2.5))
+                            .overlay(alignment: .bottomTrailing) { if call.isMuted(id) { Circle().fill(Color.red).frame(width: 9, height: 9).accessibilityLabel("Muted") } }
                             .help(call.session.name(id))
                             .contextMenu {
                                 if id != call.session.me?.id {
@@ -75,9 +76,36 @@ struct VoiceBar: View {
             }
             .controlSize(.small)
             .labelStyle(.titleAndIcon)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { seen; Spacer(minLength: 0); videoButtons }
+                VStack(alignment: .leading, spacing: 5) { seen; HStack(spacing: 6) { Spacer(minLength: 0); videoButtons } }
+            }
+            .toggleStyle(.button)
+            .tint(Theme.accent)
+            .controlSize(.small)
         }
         .padding(8)
         .background(Theme.group)
+    }
+
+    // What the others show.
+    @ViewBuilder private var seen: some View {
+        let others = call.participants.filter { $0 != call.session.me?.id }, cameras = others.filter { call.hasCamera($0) }.count
+        if let sharer = others.last(where: { call.hasScreen($0) }) {
+            link("Watch \(call.session.name(sharer))'s screen") { CallWindow.open(call, .watch(sharer)) }
+        } else if cameras > 0 {
+            link(cameras == 1 ? "See their camera" : "See \(cameras) cameras") { CallWindow.open(call) }
+        }
+    }
+
+    // Not .link: that one breaks a long name over several lines.
+    private func link(_ text: String, _ go: @escaping () -> Void) -> some View {
+        Button(action: go) { Text(text).font(.system(size: ts(11))).lineLimit(1).foregroundStyle(Color(nsColor: .linkColor)) }.buttonStyle(.plain)
+    }
+
+    @ViewBuilder private var videoButtons: some View {
+        Toggle(isOn: Binding(get: { call.cameraOn }, set: { _ in CallWindow.toggle(call, screen: false) })) { Text(call.cameraOn ? "Camera off" : "Camera") }.fixedSize()
+        Toggle(isOn: Binding(get: { call.sharing }, set: { _ in CallWindow.toggle(call, screen: true) })) { Text(call.sharing ? "Stop sharing" : "Share screen") }.fixedSize()
     }
 
     private var stateLine: String {

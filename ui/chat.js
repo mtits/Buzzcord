@@ -229,7 +229,7 @@ async function openChat(key, id, keep, at) {
   const v = CV = new ChatView(key, id);
   if (UI.query && !keep) searchFor('', true);
   drawSide();
-  try { v.c = await host('open', key, id); } catch (e) { if (CV === v) { CV = null; drawChat(); drawSide(); } return toast(e.message); }
+  try { v.c = await host('open', key, id); if (v.c.draft && !drafts.has(key + id)) drafts.set(key + id, v.c.draft); } catch (e) { if (CV === v) { CV = null; drawChat(); drawSide(); } return toast(e.message); }
   if (v !== CV) return;
   v.divider = at ? null : v.c.readTo;
   document.body.classList.add('inchat'); drawChat(); showInfoIfWanted();
@@ -240,13 +240,18 @@ function closeChat() {
   saveDraft(); hidePicker(); CV.watch.disconnect(); CV = null; quiet(host('close'));
   document.body.classList.remove('inchat'); $('#info').hidden = true; drawChat(); drawSide();
 }
-function saveDraft() { if (!CV || CV.edit) return; const t = composer.text.value, k = CV.a + CV.id; if (t.trim()) drafts.set(k, t); else drafts.delete(k); }
+function saveDraft() {
+  if (!CV || !CV.c || CV.edit) return;   // until the chat has opened, the box still holds the last one's text
+  const t = composer.text.value, k = CV.a + CV.id; if (t.trim()) drafts.set(k, t); else drafts.delete(k);
+  if (MAC) quiet(host('draft', CV.a, CV.id, t));   // the Mac app keeps them for the next start
+}
+const keepDraft = throttled(saveDraft, 500);
 
 const composer = { text: h('textarea', { rows: '1', 'aria-label': 'Message', spellcheck: 'true', maxlength: 4000 }), bar: h('div.compose'), top: h('div.cbars'), hint: h('div.hint', { hidden: true }) };
 const head = h('header.chead');
 
 function drawChat() {
-  if (!CV) return fill($('#main'), h('div.welcome', null, icon('chat', 46), h('h1', null, 'Pick a chat'), h('p', null, 'Friends, groups and servers are all in the list on the left. Press Ctrl+K to jump to one by name.'), btn('Unread messages', () => host('do', 'unread'))));
+  if (!CV) return fill($('#main'), h('div.welcome', null, icon('chat', 46), h('h1', null, 'Pick a chat'), h('p', null, 'Friends, groups and servers are all in the list on the left. Press ' + keys('K') + ' to jump to one by name.'), btn('Unread messages', () => host('do', 'unread'))));
   composer.text.value = drafts.get(CV.a + CV.id) || '';
   fill($('#main'), head, h('div.scrollwrap', null, CV.scroller, CV.jump), composer.top, composer.hint, composer.bar);
   drawHead(); drawComposer(); grow(); composer.text.focus();
@@ -265,7 +270,7 @@ function drawHead() {
   fill(head, iconBtn('back', 'Back', closeChat, 'only-narrow'), h('button.plain.chinfo', { type: 'button', title: c.kind === 'dm' ? 'Profile' : 'Who’s here', onclick: toggleInfo }, chatPic(a, c, 38), h('span.ctitle', null, h('b', null, title), h('small', null, subtitle(a, c)))),
     c.kind !== 'channel' ? h('button.callpill' + (inside ? '.on' : ''), { type: 'button', title: inside ? 'Leave the call' : 'Start a voice call (rings them), or join the one going on', onclick: () => inside ? host('hangup') : quiet(say('call', a.key, c.id)) }, icon('phone', 16), h('span', null, inside ? 'Hang up' : 'Call')) : null,
     c.kind !== 'channel' && !(inside && S.call.camera) ? iconBtn('cam', inside ? 'Turn your camera on' : 'Start a video call', () => quiet(say('videoCall', a.key, c.id))) : null,
-    iconBtn('search', 'Search messages (Ctrl+F)', searchChat), iconBtn('people', c.kind === 'dm' ? 'Profile' : 'Who’s here', toggleInfo), iconBtn('dots', 'More', e => chatMenu(e, a, c)));
+    iconBtn('search', 'Search messages (' + keys('F') + ')', searchChat), iconBtn('people', c.kind === 'dm' ? 'Profile' : 'Who’s here', toggleInfo), iconBtn('dots', 'More', e => chatMenu(e, a, c)));
 }
 
 // ---- Composer ----
@@ -287,7 +292,7 @@ function insert(x) { const t = composer.text; t.setRangeText(x, t.selectionStart
 
 async function addFiles(asking) {
   const v = CV; if (!v) return;
-  try { const r = await asking; if (v !== CV) return; v.files.push(...r.files); v.notes = r.notes; drawComposer(); composer.text.focus(); } catch (e) { toast(e.message); }
+  try { const r = await asking; if (v !== CV) return; v.files.push(...r.files); v.notes = r.notes; drawComposer(); if (r.text) insert(r.text); composer.text.focus(); } catch (e) { toast(e.message); }
 }
 async function submit() {
   const v = CV, t = composer.text, text = t.value.trim(); if (!v || !v.c.canSend) return;
@@ -300,12 +305,12 @@ async function submit() {
   }
   if (!text && !v.files.length) return;
   const p = { id: 'w' + nextId++, text, send, files: v.files, reply: v.reply ? v.reply.id : null, state: 'sending', done: 0 };
-  v.files = []; v.notes = []; v.reply = null; v.mentions = []; v.divider = null; v.pending.push(p); t.value = ''; drafts.delete(v.a + v.id); drawComposer(); grow(); t.focus();
+  v.files = []; v.notes = []; v.reply = null; v.mentions = []; v.divider = null; v.pending.push(p); t.value = ''; saveDraft(); drawComposer(); grow(); t.focus();
   if (!v.atEnd) await v.toEnd(); v.stick = true;
   v.deliver(p);
 }
 
-composer.text.oninput = () => { grow(); suggest(); if (CV && composer.text.value && !CV.edit) quiet(host('typing', CV.a, CV.id)); };
+composer.text.oninput = () => { grow(); suggest(); keepDraft(); if (CV && composer.text.value && !CV.edit) quiet(host('typing', CV.a, CV.id)); };
 composer.text.onkeydown = e => {
   const hint = composer.hint;
   if (!hint.hidden && ['ArrowDown', 'ArrowUp', 'Tab', 'Enter'].includes(e.key)) {
@@ -317,11 +322,20 @@ composer.text.onkeydown = e => {
   else if (e.key === 'Escape') { e.stopPropagation(); if (!hint.hidden) hint.hidden = true; else if (picker) hidePicker(); else if (CV.reply || CV.edit) cancelMode(); else closeChat(); }
   else if (e.key === 'ArrowUp' && !composer.text.value) { const m = CV.sorted().reverse().find(x => x.mine && !x.sys && x.text); if (m) { e.preventDefault(); CV.setEdit(m); } }
 };
-// Pictures and copied files are read by the host, which knows the clipboard's original formats.
-composer.text.onpaste = e => { if ([...e.clipboardData.types].includes('Files') && !e.clipboardData.types.includes('text/plain')) { e.preventDefault(); addFiles(host('paste')); } };
+// Pictures and copied files are read by the host, which knows the clipboard's original formats. On
+// the Mac it also decides when a copy is both (a picture with its address, words with a picture
+// of them), and hands back the words if it's those.
+composer.text.onpaste = e => {
+  const files = e.clipboardData.types.includes('Files'), text = e.clipboardData.types.includes('text/plain');
+  if (MAC ? files || !text : files && !text) { e.preventDefault(); addFiles(host('paste')); }
+};
 addEventListener('dragover', e => { e.preventDefault(); if (CV && CV.c && CV.c.canSend && e.dataTransfer.types.includes('Files')) document.body.classList.add('drop'); else e.dataTransfer.dropEffect = 'none'; });
 addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drop'); });
 addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drop'); if (CV && CV.c && CV.c.canSend && e.dataTransfer.files.length) addFiles(hostWith([...e.dataTransfer.files], 'drop')); });
+
+// The Mac app takes the drop itself: its web view is never told where a file is.
+on('drag', over => document.body.classList.toggle('drop', over));
+on('files', addFiles);
 
 // "@name" suggestions, from the people in this chat.
 function suggest() {

@@ -40,15 +40,17 @@ final class MenuBarIcon: NSObject {
     private func install() {
         guard item == nil else { return }
         let it = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        let img = (NSApp.applicationIconImage.copy() as? NSImage) ?? NSImage()
-        img.size = NSSize(width: 18, height: 18)
-        it.button?.image = img
+        it.button?.image = AppIcon.current(18)
         it.button?.imagePosition = .imageLeading
         it.button?.target = self
         it.button?.action = #selector(clicked(_:))
         it.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        it.button?.toolTip = "Buzzcord: double-click for your buddy lists"
         item = it
+        setUnread(unread)
+    }
+
+    func freshIcon() {
+        item?.button?.image = AppIcon.current(18)
         setUnread(unread)
     }
 
@@ -57,7 +59,7 @@ final class MenuBarIcon: NSObject {
     func setUnread(_ n: Int) {
         unread = n
         item?.button?.title = n > 0 ? " \(n)" : ""
-        item?.button?.toolTip = n > 0 ? "Buzzcord: \(n) unread" : "Buzzcord: double-click for your buddy lists"
+        item?.button?.toolTip = n > 0 ? "Buzzcord: \(n) unread" : "Buzzcord: double-click " + (app?.modern == nil ? "for your buddy lists" : "to open it")
     }
 
     @objc private func clicked(_ sender: NSStatusBarButton) {
@@ -92,7 +94,7 @@ final class MenuBarIcon: NSObject {
         let total = app.accounts.reduce(0) { $0 + $1.session.badgeCount }
         add(menu, total > 0 ? "Unread Messages (\(total))..." : "Unread Messages...", #selector(showUnread(_:))).isHidden = app.accounts.isEmpty
         add(menu, "Jump to a Chat...", #selector(jump(_:))).isHidden = app.accounts.isEmpty
-        add(menu, "Show All Buddy Lists", #selector(showAll(_:)))
+        add(menu, app.modern == nil ? "Show All Buddy Lists" : "Open Buzzcord", #selector(showAll(_:)))
         if let until = Notifier.pausedUntil() { add(menu, "Resume Alerts (" + Notifier.pauseLabel(until).replacingOccurrences(of: "Alerts paused", with: "paused") + ")", #selector(resumeAlerts(_:))) }
         add(menu, "Mentions & Notifications", #selector(showAlerts(_:))).isHidden = app.accounts.isEmpty
         add(menu, "Add Account...", #selector(addAccount(_:)))
@@ -131,19 +133,23 @@ final class MenuBarIcon: NSObject {
 
     @objc private func showAccount(_ sender: NSMenuItem) {
         guard let a = sender.representedObject as? AccountController else { return }
-        AppDelegate.bringForward(a.buddy.window)
+        if let modern = app?.modern { modern.showAccount(a.session) } else { AppDelegate.bringForward(a.buddy.window) }
     }
 
     @objc private func showAll(_ sender: Any?) { app?.showAllBuddyLists() }
 
-    @objc private func jump(_ sender: Any?) { if let app { QuickSwitchController.show(app, near: nil) } }
+    @objc private func jump(_ sender: Any?) {
+        guard let app else { return }
+        if let modern = app.modern { modern.act(.jump) } else { QuickSwitchController.show(app, near: nil) }
+    }
 
     @objc private func resumeAlerts(_ sender: Any?) { Notifier.shared.pause(until: nil) }
 
-    @objc private func showUnread(_ sender: Any?) { if let app { UnreadWindowController.show(app) } }
+    @objc private func showUnread(_ sender: Any?) { app?.showUnread(nil) }
 
     @objc private func showAlerts(_ sender: Any?) {
         NSApp.activate(ignoringOtherApps: true)
+        if let modern = app?.modern { modern.showInbox(nil, "mentions"); return }
         for a in app?.accounts ?? [] { AlertsWindowController.show(a) }
     }
 

@@ -22,9 +22,14 @@ enum Blocking {
         Task { @MainActor in
             do { try await op() } catch {
                 Log.write("relationship: \(what) \(id) failed: \(error.localizedDescription)")
-                showError("Couldn't \(what) \(session.name(id)): \(error.localizedDescription)")
+                showError("Couldn't \(what) \(session.name(id)).\n\n\(reason(error))")
             }
         }
+    }
+
+    // Why Discord refused, in words.
+    static func reason(_ error: Error) -> String {
+        (error as? ApiError)?.status == 401 ? "Discord signed this account out. Sign in again." : error.localizedDescription
     }
 
     // Blocked users by name.
@@ -66,6 +71,8 @@ final class BlockedWindowController: NSWindowController, NSWindowDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     func windowWillClose(_ notification: Notification) { BlockedWindowController.open[key] = nil }
+
+    override func cancelOperation(_ sender: Any?) { close() }   // Esc
 }
 
 struct BlockedView: View {

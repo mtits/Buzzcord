@@ -242,8 +242,10 @@ final class GameCatalog: @unchecked Sendable {
     }
 }
 
-// "Playing X" for games running on this Mac, shared on every signed-in account. Off until
-// turned on in Options (Show What I'm Playing, which also starts rich presence). Only the list of running apps is read; no game is ever touched.
+// Games running on this Mac, for two things kept apart. "Playing X", shared on every signed-in
+// account: `running`, empty until turned on in Options (Show What I'm Playing, which also starts
+// rich presence). And Quiet While Gaming: `gaming`, a yes or no that only alerts on this Mac look
+// at and that is never sent anywhere. Only the list of running apps is read; no game is ever touched.
 @MainActor
 final class GameDetector: ObservableObject {
     static let shared = GameDetector()
@@ -254,11 +256,13 @@ final class GameDetector: ObservableObject {
     }
 
     @Published private(set) var running: [Running] = []
+    private(set) var gaming = false   // for Quiet While Gaming; "Don't Share" games count too
     private var timer: Timer?
     private var isGame: [String: Bool] = [:]   // bundle path -> looks like a game
 
     static var enabled: Bool { demo || Prefs.bool("DetectGames", false) }
     static var demo = false   // --demo --playing
+    static var watching: Bool { enabled || Notifier.quietWhileGaming }
     static var hidden: [String] { Prefs.strings("HiddenGames") }
 
     static func hide(_ name: String) {
@@ -279,7 +283,7 @@ final class GameDetector: ObservableObject {
     }
 
     func start() {
-        guard Self.enabled else { stop(); return }
+        guard Self.watching else { stop(); return }
         if timer == nil {
             timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in MainActor.assumeIsolated { GameDetector.shared.scan() } }
             for n in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
@@ -304,12 +308,17 @@ final class GameDetector: ObservableObject {
     }
 
     func scan(force: Bool = false) {
+        let found = Self.watching || force ? findGames() : []
+        if gaming != !found.isEmpty {
+            gaming.toggle()
+            Log.write(gaming ? "games: one is running" : "games: none running")
+        }
+        // Only sharing gets past here.
         var now: [Running] = []
         if Self.enabled || force {
             let hidden = Set(Self.hidden)
-            for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
-                guard let found = identify(app), !hidden.contains(found.name), !now.contains(where: { $0.key == found.key }) else { continue }
-                now.append(running.first { $0.key == found.key } ?? found)
+            for g in found where !hidden.contains(g.name) && !now.contains(where: { $0.key == g.key }) {
+                now.append(running.first { $0.key == g.key } ?? g)
             }
         }
         if now != running {
@@ -317,6 +326,11 @@ final class GameDetector: ObservableObject {
             Log.write("games: " + (now.isEmpty ? "none" : now.map(\.name).joined(separator: ", ")))
             Playing.changed()
         }
+    }
+
+    // Replaced in tests.
+    lazy var findGames: () -> [Running] = { [unowned self] in
+        NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.compactMap { self.identify($0) }
     }
 
     private func identify(_ app: NSRunningApplication) -> Running? {
@@ -506,5 +520,11 @@ struct BoardView: View {
             }
         }
         GameBoard.addMenu(session, appId: g.id, name: g.name, report: report)
+        if let name = g.name {
+            Button("Copy Name") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(name, forType: .string)
+            }
+        }
     }
 }

@@ -306,6 +306,10 @@ final class ProfileWindowController: NSWindowController, NSWindowDelegate {
                 await GameBoard.fetchAll(ids)
                 // uniqueIds: the same game can be in two lists (Favorite and Games I Like, say).
                 model.games = Dictionary(ids.compactMap { id in GameBoard.cached(id).map { (id, $0) } }, uniquingKeysWith: { a, _ in a })
+                if SavedPictures.enabled && ProfileWindowController.demoProfiles.isEmpty {
+                    let n = await SavedPictures.save(session, session.user(userId), profile: p, guildId: guildId)
+                    if n > 0 { model.note = "Saved \(n) full-size picture\(n == 1 ? "" : "s")." }
+                }
             } catch { model.error = error.localizedDescription }
         }
     }
@@ -392,28 +396,40 @@ struct ProfileView: View {
                         switch rel {
                         case 1: Button("Remove Friend") {
                             if confirm("Remove \(session.name(userId)) from your friends?", ok: "Remove") {
-                                Task { try? await session.removeRelationship(userId, location: "User Profile") }
+                                run { try await session.removeRelationship(userId, location: "User Profile") }
                             }
                         }
-                        case 3: Button("Accept Request") { Task { try? await session.addOrAcceptFriend(userId, location: "User Profile") } }
-                        case 4: Button("Cancel Request") { Task { try? await session.removeRelationship(userId, location: "User Profile") } }
+                        case 3: Button("Accept Request") { run { try await session.addOrAcceptFriend(userId, location: "User Profile") } }
+                        case 4: Button("Cancel Request") { run { try await session.removeRelationship(userId, location: "User Profile") } }
                         case 2: Button("Unblock") { Blocking.unblock(session, userId, location: "User Profile") }
                         default: Button("Add Friend") {
-                            Task {
-                                do { try await session.addOrAcceptFriend(userId, location: "User Profile") }
-                                catch { showError(error.localizedDescription) }
-                            }
+                            run { try await session.addOrAcceptFriend(userId, location: "User Profile") }
                         }
                         }
                         Spacer()
                         if rel != 2 { Button("Block...") { Blocking.block(session, userId, location: "User Profile") } }
                     }
                 }
-                .padding(14)
+                .padding([.horizontal, .top], 14)
+                HStack {
+                    Button("Full Picture") { if let m = avatarPicture(u) { PictureWindowController.show(url: m.url, title: m.title, fileName: m.fileName) } }
+                        .disabled(u.avatar == nil)
+                    Button("Saved Pictures") { AutoSaver.reveal(SavedPictures.folder(session, u)) }
+                    Button("Copy Name") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(u.username ?? session.name(userId), forType: .string)
+                    }
+                    .help("Copies their username")
+                }
+                .padding([.horizontal, .bottom], 14)
             }
         }
         .background(Theme.window)
         .frame(minWidth: 300, minHeight: 380)
+    }
+
+    private func run(_ work: @escaping () async throws -> Void) {
+        Task { do { try await work() } catch { showError(Blocking.reason(error)) } }
     }
 
     private func avatarPicture(_ u: User) -> PictureMenu? {

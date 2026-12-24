@@ -5,6 +5,7 @@ import CryptoKit
 // Hidden checks, run from the command line:
 //   Buzzcord --demo            buddy list and a chat window filled with made-up data (no sign-in)
 //   Buzzcord --gateway-test    connects with a fake token; passes if Discord rejects it with 4004
+//   Buzzcord --demo --modern   the modern layout with made-up accounts (Modern/ModernDemo.swift)
 //   --demo --blocked           a blocked user in the group chat, and Messenger > Blocked Users
 //   --demo --alerts            40 mentions and 40 more alerts, and a new one after 20 s, to check
 //                              the newest-at-the-bottom order
@@ -12,7 +13,10 @@ import CryptoKit
 //   --demo --jump [text]       Jump to a Chat (Command+K), with the text typed in
 //   --demo --typing            Alyssa keeps typing, for "typing..." in the buddy list
 //   --demo --groups            the Arrange Groups window
+//   --demo --lists             a pinned server, collapsed groups with unread chats, a game friends
+//                              can't see (made up) and the selected friend's card; saves nothing
 //   --demo --textsize 130      at another text size (90, 100, 115, 130), without saving it
+//   --demo --call [dark] [big]  the call window with moving pictures of made-up people
 //   --demo --notice / --login / --about   also show the first-run notice (saves nothing), the
 //                              sign-in window and the About box
 @MainActor
@@ -46,6 +50,8 @@ enum Demo {
     }
 
     static func run(_ app: AppDelegate) {
+        if CommandLine.arguments.contains("--modern") { ModernDemo.run(app); return }
+        if CommandLine.arguments.contains("--call") { CallDemo.run(CommandLine.arguments); return }
         let a = AccountController(token: "demo.token", app: app, index: 0)
         app.accounts.append(a)
         let s = a.session
@@ -103,6 +109,17 @@ enum Demo {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { QuickSwitchController.demo(app, query: q) }
         }
         if CommandLine.arguments.contains("--groups") { GroupOrderWindowController.show() }
+        if CommandLine.arguments.contains("--lists") {
+            Prefs.d.register(defaults: ["Favorites." + s.tokenKey: ["g" + guild]])   // in memory only
+            a.buddy.collapsed = ["Groups", "Servers", "Offline"]
+            a.buddy.openGuilds = ["fav" + guild]
+            a.buddy.selected = "f" + alyssa
+            GameDetector.demo = true
+            GameDetector.shared.findGames = { [.init(key: "1", name: "Star Courier", appId: nil, start: now)] }
+            GameDetector.shared.scan()
+            s.discordSharesGames = false
+            s.changed()
+        }
         if CommandLine.arguments.contains("--typing") {
             // Alyssa keeps typing to you, so the buddy list shows "typing..." under her name.
             Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in MainActor.assumeIsolated { s.inject("TYPING_START", ["channel_id": dm, "user_id": alyssa]) } }
@@ -132,7 +149,7 @@ enum Demo {
             // A blocked user ("zed") talking in the group chat, and the Blocked Users window.
             let zed = id(7)
             s.inject("RELATIONSHIP_ADD", ["id": zed, "type": 2, "user": user(zed, "zed", "Zed")])
-            let g = a.openChat(s.findChannel(group)!)
+            guard let g = a.openChat(s.findChannel(group)!) else { return }
             g.add(["id": id(36), "channel_id": group, "author": ["id": zed, "username": "zed"], "content": "anyone up for a 1v1", "type": 0])
             g.add(["id": id(37), "channel_id": group, "author": ["id": ben], "content": "nope", "type": 0,
                    "referenced_message": ["id": id(36), "author": ["id": zed], "content": "anyone up for a 1v1"]])
@@ -145,7 +162,7 @@ enum Demo {
         }
 
         let c = s.findChannel(dm)!
-        let chat = a.openChat(c)
+        guard let chat = a.openChat(c) else { return }
         func msg(_ n: Int64, _ from: String, _ text: String, _ extra: JObj = [:]) -> JObj {
             var m: JObj = ["id": id(n), "channel_id": dm, "author": ["id": from], "content": text, "type": 0]
             for (k, v) in extra { m[k] = v }

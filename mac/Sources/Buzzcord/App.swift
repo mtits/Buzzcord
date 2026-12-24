@@ -6,29 +6,39 @@ import ServiceManagement
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     var accounts: [AccountController] = []
     var login: LoginWindowController?
+    private(set) var modern: ModernWindowController?   // the modern layout's window, while it's the one in use
+    private var themeWatch: NSKeyValueObservation?
     private lazy var menuBar = MenuBarIcon(app: self)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
         ThemeChoice.apply()
-        Notifier.shared.onPauseChanged = { [weak self] in self?.accounts.forEach { $0.session.changed() } }
+        Notifier.shared.onPauseChanged = { [weak self] in
+            self?.accounts.forEach { $0.session.changed() }
+            self?.modern?.settingsChanged()
+        }
         Notifier.shared.scheduleResume()
         if CommandLine.arguments.contains("--menubar-only") { MenuBarIcon.demoMenuBarOnly = true }
         menuBar.applyDockIcon()
+        themeWatch = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in MainActor.assumeIsolated { self?.freshIcons() } }
+        freshIcons()
         GlobalShortcut.shared.action = { [weak self] in self?.showAllBuddyLists() }
         GlobalShortcut.shared.apply()
         if Updater.testMode == nil { Notifier.shared.setUp() }
-        Notifier.shared.onClick = { [weak self] key, cid in
+        Notifier.shared.onClick = { [weak self] key, cid, uid in
             if key == UpdateController.notifyKey { UpdateController.shared.clicked(cid); return }
             guard let a = self?.accounts.first(where: { $0.session.tokenKey == key }) else { return }
-            if let c = a.session.findChannel(cid) { a.openChat(c) } else { a.buddy.showWindow(nil) }
+            if let c = a.session.findChannel(cid) { a.openChat(c) }
+            else if !uid.isEmpty { a.showProfile(uid, guildId: nil) }
+            else { a.showHome() }
         }
         Notifier.shared.onReply = { [weak self] key, cid, mid, text in
             self?.accounts.first { $0.session.tokenKey == key }?.replyFromBanner(cid, mid, text)
         }
         Notifier.shared.onMarkRead = { [weak self] key, cid in
             guard let s = self?.accounts.first(where: { $0.session.tokenKey == key })?.session else { return }
-            s.markRead(s.findChannel(cid))
+            // A thread, or a chat that's gone: up to now.
+            if let c = s.findChannel(cid) { s.markRead(c) } else if !cid.isEmpty { s.markRead(channelId: cid, upTo: Snowflake.now()) }
         }
         Api.solveCaptcha = { challenge in await CaptchaWindowController.ask(challenge) }
         AutoAway.shared.sessions = { [weak self] in self?.accounts.map(\.session) ?? [] }
@@ -52,6 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         UpdateController.shared.afterLaunch()
         if Updater.testMode != nil { Log.write("update-test: started \(Updater.current) at \(Bundle.main.bundlePath)"); UpdateController.shared.check(manual: false); return }
         UpdateController.shared.start()
+        if ModernWindowController.chosen && ModernWindowController.available { startModern() }
         Task {
             await ClientInfo.loadBuildNumber()
             let tokens = Accounts.load()
@@ -65,7 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if accounts.isEmpty { showLogin() }
-        for a in accounts { a.buddy.showWindow(nil) }
+        if let modern { if !accounts.isEmpty { modern.show() } } else { for a in accounts { a.buddy.showWindow(nil) } }
         return true
     }
 
@@ -81,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func addAccount(_ token: String, save: Bool) {
         let t = token.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
         guard !t.isEmpty else { return }
-        if let existing = accounts.first(where: { $0.session.token == t }) { existing.buddy.showWindow(nil); return }
+        if let existing = accounts.first(where: { $0.session.token == t }) { existing.showHome(); return }
         let a = AccountController(token: t, app: self, index: accounts.count)
         accounts.append(a)
         if save { Accounts.save(accounts.map { $0.session.token }) }
@@ -89,11 +100,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func removeAccount(_ a: AccountController) {
+        modern?.detach(a)
         a.close()
         accounts.removeAll { $0 === a }
         Accounts.save(accounts.map { $0.session.token })
         updateBadge()
-        if accounts.isEmpty { showLogin() }
+        if accounts.isEmpty { modern?.window?.performClose(nil); showLogin() }
+    }
+
+    // MARK: - layout
+
+    // Options > Switch to the Modern Layout, and back: the same accounts and connections, no restart.
+    func setLayout(modern on: Bool) {
+        guard on != (modern != nil) else { return }
+        guard !on || ModernWindowController.available else {
+            showError("The modern layout's files are missing from this copy of Buzzcord. Download it again from \(AppDelegate.siteUrl)")
+            return
+        }
+        Prefs.set("Layout", on ? "modern" : "classic")
+        if on {
+            let m = startModern()
+            for a in accounts {
+                a.closeChats()
+                a.buddy.window?.orderOut(nil)
+                m.attach(a)
+            }
+            m.show()
+        } else {
+            let old = modern
+            modern = nil
+            for a in accounts { a.buddy.showWindow(nil) }
+            old?.closeForGood()
+            freshIcons()
+        }
+        updateBadge()
+    }
+
+    @discardableResult func startModern(keepsData: Bool = true) -> ModernWindowController {
+        let m = ModernWindowController(app: self, keepsData: keepsData)
+        modern = m
+        freshIcons()
+        return m
+    }
+
+    @objc func switchLayout(_ sender: Any?) { setLayout(modern: modern == nil) }
+
+    // The Dock and menu bar icons follow the layout and the theme.
+    private func freshIcons() {
+        NSApp.applicationIconImage = AppIcon.current(512)
+        menuBar.freshIcon()
     }
 
     func showLogin() {
@@ -116,12 +171,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func updateBadge() {
         let n = accounts.reduce(0) { $0 + $1.session.badgeCount }
         NSApp.dockTile.badgeLabel = n > 0 ? String(n) : nil
+        modern?.setBadge(n)
         menuBar.setUnread(n)
     }
 
-    // Every account's buddy list, in front, even if minimized or on another Space.
+    // Every account's buddy list (or the modern window), in front, even if minimized or on another Space.
     func showAllBuddyLists() {
         if accounts.isEmpty { showLogin(); return }
+        if let modern { modern.show(); return }
         for a in accounts { AppDelegate.bringForward(a.buddy.window) }
     }
 
@@ -163,6 +220,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         messenger.addItem(.separator())
         let addAcct = messenger.addItem(withTitle: "Add Account...", action: #selector(addAccountMenu(_:)), keyEquivalent: "n")
         addAcct.keyEquivalentModifierMask = [.command, .shift]
+        messenger.addItem(withTitle: "Open This Account's Saved Files", action: #selector(AccountWindowController.openAccountFiles(_:)), keyEquivalent: "")
         messenger.addItem(withTitle: "Sign Out of This Account", action: #selector(AccountWindowController.signOut(_:)), keyEquivalent: "")
         messenger.addItem(.separator())
         messenger.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
@@ -197,6 +255,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         conv.addItem(withTitle: "Send File...", action: #selector(ChatWindowController.sendFile(_:)), keyEquivalent: "o")
         let callItem = conv.addItem(withTitle: "Call", action: #selector(ChatWindowController.call(_:)), keyEquivalent: "k")
         callItem.keyEquivalentModifierMask = [.command, .shift]
+        conv.addItem(withTitle: "Video Call", action: #selector(ChatWindowController.videoCall(_:)), keyEquivalent: "")
         conv.addItem(withTitle: "BUZZ!", action: #selector(ChatWindowController.buzz(_:)), keyEquivalent: "g")
         conv.addItem(withTitle: "Open Saved Files", action: #selector(ChatWindowController.openSaved(_:)), keyEquivalent: "")
         conv.addItem(withTitle: "Load Older Messages", action: #selector(ChatWindowController.loadOlderMenu(_:)), keyEquivalent: "")
@@ -208,9 +267,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         add(main, conv)
 
         let options = NSMenu(title: "Options")
+        options.addItem(withTitle: "Switch to the Modern Layout", action: #selector(switchLayout(_:)), keyEquivalent: "")
+        options.addItem(.separator())
         options.addItem(withTitle: "Play Sounds", action: #selector(toggleSounds(_:)), keyEquivalent: "")
         options.addItem(withTitle: "Show Notification Banners", action: #selector(toggleBanners(_:)), keyEquivalent: "")
         options.addItem(withTitle: "Pop Up New IM Windows", action: #selector(togglePopups(_:)), keyEquivalent: "")
+        options.addItem(withTitle: "Quiet While Gaming (No Pop-ups or Sounds)", action: #selector(toggleQuietGaming(_:)), keyEquivalent: "")
         options.addItem(withTitle: "Friend Sign-in Alerts", action: #selector(toggleSignIns(_:)), keyEquivalent: "")
         let pause = NSMenu(title: "Pause Alerts")
         for (title, tag) in [("For 30 Minutes", 30), ("For 1 Hour", 60), ("For 2 Hours", 120), ("Until 8 in the Morning", -1)] {
@@ -246,6 +308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         options.addItem(.separator())
         options.addItem(withTitle: "Save Files from DMs", action: #selector(toggleSaveDms(_:)), keyEquivalent: "")
         options.addItem(withTitle: "Save Files from Group Chats", action: #selector(toggleSaveGroups(_:)), keyEquivalent: "")
+        options.addItem(withTitle: "Save Full-size Profile Pictures", action: #selector(toggleSaveAvatars(_:)), keyEquivalent: "")
         options.addItem(withTitle: "Keep a Chat Log", action: #selector(toggleArchive(_:)), keyEquivalent: "")
         options.addItem(withTitle: "Change Save Folder...", action: #selector(changeSaveFolder(_:)), keyEquivalent: "")
         options.addItem(withTitle: "Open Saved Files Folder", action: #selector(openSaveFolder(_:)), keyEquivalent: "")
@@ -335,7 +398,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc func showBuddyLists(_ sender: Any?) { showAllBuddyLists() }
 
-    @objc func jumpToChat(_ sender: Any?) { QuickSwitchController.show(self, near: NSApp.keyWindow ?? accounts.first?.buddy.window) }
+    @objc func jumpToChat(_ sender: Any?) {
+        if let modern { modern.act(.jump); return }
+        QuickSwitchController.show(self, near: NSApp.keyWindow ?? accounts.first?.buddy.window)
+    }
 
     // Control+Tab and Control+Shift+Tab walk through the open chat windows, on every account.
     var chatWindows: [ChatWindowController] {
@@ -356,8 +422,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         AppDelegate.bringForward(chats[i].window)
     }
 
-    @objc func nextChat(_ sender: Any?) { cycleChat(1) }
-    @objc func previousChat(_ sender: Any?) { cycleChat(-1) }
+    @objc func nextChat(_ sender: Any?) { if let modern { modern.act(.next) } else { cycleChat(1) } }
+    @objc func previousChat(_ sender: Any?) { if let modern { modern.act(.previous) } else { cycleChat(-1) } }
 
     @objc func pauseAlerts(_ sender: NSMenuItem) {
         Notifier.shared.pause(until: sender.tag < 0 ? Notifier.nextMorning() : Date().addingTimeInterval(Double(sender.tag) * 60))
@@ -382,7 +448,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc func arrangeGroups(_ sender: Any?) { GroupOrderWindowController.show() }
 
-    @objc func showUnread(_ sender: Any?) { UnreadWindowController.show(self) }
+    @objc func showUnread(_ sender: Any?) { if let modern { modern.showInbox(nil, "unread") } else { UnreadWindowController.show(self) } }
 
     @objc func setAutoAwayMinutes(_ sender: NSMenuItem) {
         Prefs.set("AutoAwayMinutes", sender.tag)
@@ -429,6 +495,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         var lines: [String] = []
         if !GameDetector.enabled {
             lines.append("Off. Turn on Options > Show What I'm Playing to share games.")
+            if Notifier.quietWhileGaming { lines.append("Quiet While Gaming checks for running games on this Mac only. It never tells Discord.") }
         } else {
             let paths = RichPresence.shared.server.paths
             lines.append(paths.isEmpty ? "Not listening: discord-ipc-0 to 9 are all taken." : "Listening on " + paths.map { ($0 as NSString).lastPathComponent }.joined(separator: " and ") + ".")
@@ -447,6 +514,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func toggleSounds(_ sender: Any?) { Prefs.set("Sounds", !Prefs.bool("Sounds", true)) }
     @objc func toggleBanners(_ sender: Any?) { Prefs.set("Banners", !Prefs.bool("Banners", true)) }
     @objc func togglePopups(_ sender: Any?) { Prefs.set("PopupIMs", !Prefs.bool("PopupIMs", true)) }
+    @objc func toggleQuietGaming(_ sender: Any?) {
+        Prefs.set("QuietWhileGaming", !Notifier.quietWhileGaming)
+        GameDetector.shared.start()
+    }
     @objc func toggleSignIns(_ sender: Any?) { Prefs.set("SignInAlerts", !Prefs.bool("SignInAlerts", true)) }
 
     @objc func voiceSettings(_ sender: Any?) { VoiceSettingsWindowController.show() }
@@ -454,6 +525,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc func toggleSaveDms(_ sender: Any?) { Prefs.set("AutoSaveDMs", !AutoSaver.saveDms) }
     @objc func toggleSaveGroups(_ sender: Any?) { Prefs.set("AutoSaveGroups", !AutoSaver.saveGroups) }
+    @objc func toggleSaveAvatars(_ sender: Any?) { Prefs.set("AutoSaveAvatars", !SavedPictures.enabled) }
     @objc func toggleArchive(_ sender: Any?) { Prefs.set("ArchiveChats", !Archive.enabled) }
     @objc func openSaveFolder(_ sender: Any?) { AutoSaver.reveal(AutoSaver.root) }
 
@@ -488,11 +560,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         switch item.action {
         case #selector(toggleSounds(_:)): item.state = Prefs.bool("Sounds", true) ? .on : .off
         case #selector(toggleBanners(_:)): item.state = Prefs.bool("Banners", true) ? .on : .off
-        case #selector(togglePopups(_:)): item.state = Prefs.bool("PopupIMs", true) ? .on : .off
+        case #selector(toggleQuietGaming(_:)): item.state = Notifier.quietWhileGaming ? .on : .off
+        case #selector(togglePopups(_:)):
+            item.state = Prefs.bool("PopupIMs", true) ? .on : .off
+            return modern == nil   // the modern layout has one window
+        case #selector(switchLayout(_:)): item.title = modern == nil ? "Switch to the Modern Layout" : "Switch to the Classic Layout"
+        case #selector(showBuddyLists(_:)): item.title = modern == nil ? "Buddy Lists" : "Show Buzzcord"
         case #selector(toggleSignIns(_:)): item.state = Prefs.bool("SignInAlerts", true) ? .on : .off
         case #selector(leaveCall(_:)): return VoiceManager.shared.current != nil
         case #selector(toggleSaveDms(_:)): item.state = AutoSaver.saveDms ? .on : .off
         case #selector(toggleSaveGroups(_:)): item.state = AutoSaver.saveGroups ? .on : .off
+        case #selector(toggleSaveAvatars(_:)): item.state = SavedPictures.enabled ? .on : .off
         case #selector(toggleArchive(_:)): item.state = Archive.enabled ? .on : .off
         case #selector(toggleDetectGames(_:)): item.state = GameDetector.enabled ? .on : .off
         case #selector(unhideGames(_:)): return !GameDetector.hidden.isEmpty
@@ -501,7 +579,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case #selector(toggleMenuBarIcon(_:)):
             item.state = MenuBarIcon.enabled ? .on : .off
             return !MenuBarIcon.menuBarOnly   // the only way back to the windows
-        case #selector(changeShortcut(_:)): item.title = "Buddy List Shortcut (\(GlobalShortcut.combo?.display ?? "off"))..."
+        case #selector(changeShortcut(_:)): item.title = (modern == nil ? "Buddy List" : "Buzzcord") + " Shortcut (\(GlobalShortcut.combo?.display ?? "off"))..."
         case #selector(toggleMenuBarOnly(_:)): item.state = MenuBarIcon.menuBarOnly ? .on : .off
         case #selector(toggleLogin(_:)): item.state = SMAppService.mainApp.status == .enabled ? .on : .off
         case #selector(toggleAutoUpdate(_:)): item.state = UpdateController.automatic ? .on : .off
@@ -512,7 +590,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item.title = Notifier.pausedUntil().map { "Resume Alerts (\(Notifier.pauseLabel($0).replacingOccurrences(of: "Alerts paused", with: "paused")))" } ?? "Resume Alerts"
             return Notifier.paused
         case #selector(jumpToChat(_:)): return !accounts.isEmpty
-        case #selector(nextChat(_:)), #selector(previousChat(_:)): return !chatWindows.isEmpty
+        case #selector(nextChat(_:)), #selector(previousChat(_:)): return modern != nil || !chatWindows.isEmpty
         default: break
         }
         return true
@@ -534,15 +612,35 @@ final class AccountController {
         alerts = AlertHistory(tokenKey: session.tokenKey)
         self.app = app
         buddy = BuddyListWindowController(account: self, index: index)
-        buddy.showWindow(nil)
+        if let m = app.modern { m.attach(self) }
+        showHome(activate: false)
 
+        // Each goes to the classic chat windows and to the modern one; only one layout is open.
+        session.onReady = { [weak self] in if let self { self.app?.modern?.ready(self.session) } }
         session.onMessageCreate = { [weak self] m in self?.onMessage(m) }
-        session.onMessageUpdate = { [weak self] m in self?.chats[m.str("channel_id") ?? ""]?.updated(m) }
-        session.onMessageDelete = { [weak self] cid, mid in self?.chats[cid]?.deleted(mid) }
-        session.onTyping = { [weak self] cid, uid in self?.chats[cid]?.someoneTyping(uid) }
-        session.onReaction = { [weak self] t, d in self?.chats[d.str("channel_id") ?? ""]?.reactionChanged(t, d) }
+        session.onMessageUpdate = { [weak self] m in
+            guard let self else { return }
+            self.chats[m.str("channel_id") ?? ""]?.updated(m)
+            self.app?.modern?.updated(self.session, m)
+        }
+        session.onMessageDelete = { [weak self] cid, mid in
+            guard let self else { return }
+            self.chats[cid]?.deleted(mid)
+            self.app?.modern?.deleted(self.session, cid, mid)
+        }
+        session.onTyping = { [weak self] cid, uid in
+            guard let self else { return }
+            self.chats[cid]?.someoneTyping(uid)
+            self.app?.modern?.typing(self.session, cid, uid)
+        }
+        session.onReaction = { [weak self] t, d in
+            guard let self else { return }
+            self.chats[d.str("channel_id") ?? ""]?.reactionChanged(t, d)
+            self.app?.modern?.reaction(self.session, t, d)
+        }
         session.onPresence = { [weak self] uid in
             guard let self else { return }
+            self.app?.modern?.presence(self.session, uid)
             for c in self.chats.values where c.channel.recipientIds.contains(uid) { c.objectWillChange.send() }
         }
         session.onSignedOut = { [weak self] in
@@ -550,8 +648,13 @@ final class AccountController {
             showError("Discord signed \(self.session.me?.displayName ?? "this account") out (the token stopped working). Sign in again with Messenger > Add Account.")
             self.app?.removeAccount(self)
         }
+        session.onReady = { [weak self] in
+            guard let self, let me = self.session.me else { return }
+            self.buddy.window?.title = "Buzzcord - " + me.displayName
+        }
         session.onFriendRequest = { [weak self] id in
             guard let self else { return }
+            self.buddy.collapsed.remove("Requests")
             self.alert(.friendRequest, nil, id, "Friend request", "\(self.session.name(id)) wants to be your friend.", sound: "Glass")
         }
         session.onFriendAccepted = { [weak self] id in
@@ -573,6 +676,11 @@ final class AccountController {
         }
         session.onIncomingCall = { [weak self] cid in
             guard let self, let c = self.session.findChannel(cid), !VoiceManager.shared.isIn(self.session, cid) else { return }
+            // Busy: the history only. A game running: a banner instead of the ringing window.
+            guard Notifier.decide(for: self.session).sound else {
+                self.alert(.call, cid, nil, "Incoming call", "\(self.session.title(c)) is calling you. Open the chat to answer.", sound: nil)
+                return
+            }
             self.alerts.record(AlertEntry(time: Date(), kind: .call, title: "\(self.session.title(c)) called", text: "", channel: cid))
             IncomingCallWindowController.show(self, c)
         }
@@ -589,16 +697,27 @@ final class AccountController {
 
     func close() {
         session.stop()
-        for c in chats.values { c.close() }
-        chats.removeAll()
+        closeChats()
         buddy.closeForGood()
     }
 
-    private func alert(_ kind: AlertKind, _ cid: String?, _ uid: String?, _ title: String, _ body: String, sound: String?, message: String? = nil) {
+    func closeChats() {
+        for c in chats.values { c.close() }
+        chats.removeAll()
+    }
+
+    // This account's buddy list, or the modern window on this account.
+    func showHome(activate: Bool = true) {
+        guard let m = app?.modern else { buddy.showWindow(nil); return }
+        if activate { m.showAccount(session) } else { m.showWindow(nil); m.look() }
+    }
+
+    private func alert(_ kind: AlertKind, _ cid: String?, _ uid: String?, _ title: String, _ body: String, sound: String?, message: String? = nil, banner: Bool = true) {
         alerts.record(AlertEntry(time: Date(), kind: kind, title: title, text: body, channel: cid, user: uid))
         let prefix = (app?.accounts.count ?? 1) > 1 ? "[\(session.me?.displayName ?? "")] " : ""
+        let allowed = Notifier.decide(for: session)
         Notifier.shared.alert(account: session.tokenKey, channel: cid, title: prefix + title, body: body,
-                              sound: session.status == "dnd" ? nil : sound, message: message)
+                              sound: allowed.sound ? sound : nil, message: message, user: uid, banner: banner && allowed.banner)
     }
 
     // Typed into a message banner. In a server channel it's sent as a reply to that message.
@@ -617,8 +736,10 @@ final class AccountController {
         }
     }
 
+    // nil in the modern layout, where the chat opens in its window.
     @discardableResult
-    func openChat(_ c: Channel, activate: Bool = true) -> ChatWindowController {
+    func openChat(_ c: Channel, activate: Bool = true) -> ChatWindowController? {
+        if let m = app?.modern { m.openChat(session, c.id); return nil }
         if let existing = chats[c.id] {
             if activate { existing.showWindow(nil); existing.window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
             return existing
@@ -653,7 +774,8 @@ final class AccountController {
         guard let cid = m.str("channel_id") else { return }
         let author = m.obj("author")
         let mine = author?.str("id") != nil && author?.str("id") == session.me?.id
-        let chat = chats[cid]
+        let chat = chats[cid], modern = app?.modern
+        modern?.created(session, m)
         if let chat { chat.add(m) } else {
             AutoSaver.consider(session, m)
             Archive.consider(session, m)
@@ -678,14 +800,21 @@ final class AccountController {
         if text.isEmpty && !m.objs("attachments").isEmpty { text = "(sent a file)" }
         if text == ChatWindowController.buzzText { text = "BUZZ!!!" }
 
+        if let modern {
+            if modern.isReading(session, cid) { return }
+            if !Notifier.paused && Notifier.decide(for: session).sound { NSApp.requestUserAttention(.informationalRequest) }
+            // In front, the list already shows it; no banner on top of that.
+            alert(kind, cid, author?.str("id"), title, text, sound: "Pop", message: m.str("id"), banner: !modern.isInFront)
+            return
+        }
         if let chat {
             // The conversation is already open: bounce, ding if it's not in front.
             if chat.window?.isKeyWindow == true && NSApp.isActive { return }
-            if !Notifier.paused { NSApp.requestUserAttention(.informationalRequest) }
+            if !Notifier.paused && Notifier.decide(for: session).sound { NSApp.requestUserAttention(.informationalRequest) }
             alert(kind, cid, author?.str("id"), title, text, sound: "Pop", message: m.str("id"))
             return
         }
-        if c.isPrivate && Prefs.bool("PopupIMs", true) && session.status != "dnd" && !Notifier.paused {
+        if c.isPrivate && Notifier.decide(for: session).popup && !Notifier.paused {
             openChat(c, activate: false)   // the classic pop-up IM window, without stealing focus
         }
         alert(kind, cid, author?.str("id"), title, text, sound: "Pop", message: m.str("id"))
@@ -703,6 +832,11 @@ enum Favorites {
         Prefs.set("Favorites." + s.tokenKey, list)
         s.changed()
     }
+
+    // Servers share the list with chats, as "g<id>": an old server's first channel has the server's own id.
+    static func isServerPinned(_ s: Session, _ guildId: String) -> Bool { isPinned(s, "g" + guildId) }
+    static func setServerPinned(_ s: Session, _ guildId: String, _ on: Bool) { setPinned(s, "g" + guildId, on) }
+    static func pinnedServer(_ s: Session, _ pin: String) -> Guild? { pin.hasPrefix("g") ? s.guilds[String(pin.dropFirst())] : nil }
 
     static func isFollowed(_ s: Session, _ cid: String) -> Bool { Prefs.strings("Followed." + s.tokenKey).contains(cid) }
     static func setFollowed(_ s: Session, _ cid: String, _ on: Bool) {
@@ -737,6 +871,8 @@ class AccountWindowController: NSWindowController, NSMenuItemValidation {
         if let a = account, let me = a.session.me { a.showProfile(me.id, guildId: nil) }
     }
 
+    @objc func openAccountFiles(_ sender: Any?) { if let s = accountSession { AutoSaver.reveal(AutoSaver.accountFolder(s)) } }
+
     @objc func toggleShareGames(_ sender: Any?) { accountSession?.sharesGames.toggle() }
 
     @objc func addFriend(_ sender: Any?) { addFriendNamed(nil) }
@@ -747,13 +883,23 @@ class AccountWindowController: NSWindowController, NSMenuItemValidation {
 
     func addFriendNamed(_ initial: String?) {
         guard let s = accountSession else { return }
-        guard let name = askText(title: "Add a Friend", message: "Their Discord username:", initial: initial ?? "", ok: "Send Request", window: window),
-              !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        guard let name = askText(title: "Add a Friend", message: "Their Discord username (not their display name):", initial: initial ?? "", ok: "Send Request", window: window)?
+            .trimmingCharacters(in: .whitespaces), !name.isEmpty else { return }
         Task {
             do {
                 try await s.sendFriendRequest(name)
+                account?.buddy.filter = ""
                 showError("Friend request sent to \(name).", title: "Add a Friend")
-            } catch { showError(error.localizedDescription, title: "Couldn't add \(name)") }
+            } catch { showError(AccountWindowController.addFriendError(name, error), title: "Couldn't add \(name)") }
+        }
+    }
+
+    static func addFriendError(_ name: String, _ error: Error) -> String {
+        switch (error as? ApiError)?.body?.long("code") ?? 0 {
+        case 80004: return "There's no one called \"\(name)\" on Discord. Check the spelling: it's their username, not their display name."
+        case 80007: return "You're already friends with \(name)."
+        case 80000, 80001: return "\(name) isn't accepting friend requests from you (their privacy settings)."
+        default: return Blocking.reason(error)
         }
     }
 
