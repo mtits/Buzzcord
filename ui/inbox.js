@@ -61,7 +61,7 @@ function drawMentions(a, r, more) {
     m.files.length ? h('small', null, plural(m.files.length, 'file')) : null, m.canOpen && h('div.acts', null, btn('Open chat', () => goFromInbox(a.key, m.channel, m.id))))));
   if (r.more) add(inbox.body, [btn('Show older mentions', () => loadInbox(r.list[r.list.length - 1].id), 'link.moreb')]);
 }
-const ALERT = { Mention: 'Mention', FriendRequest: 'Friend request', FriendAccepted: 'New friend', SignIn: 'Online', Followed: 'Followed', Unfriended: 'Unfriended', Message: 'Message' };
+const ALERT = { Mention: 'Mention', FriendRequest: 'Friend request', FriendAccepted: 'New friend', SignIn: 'Online', Followed: 'Followed', Unfriended: 'Unfriended', Call: 'Call', Message: 'Message' };
 function drawAlerts(a, list) {
   if (!list.length) return fill(inbox.body, h('p.empty', null, 'Nothing yet. Alerts Buzzcord shows you are listed here.'));
   fill(inbox.body, h('div.inhead', null, h('span.dim', null, plural(list.length, 'alert') + ', newest first'), btn('Clear', async () => { if (await confirmBox('Clear the notification history?', 'Your messages aren’t touched.', 'Clear', true)) { await say('clearAlerts', a.key); if (inbox) loadInbox(); } })),
