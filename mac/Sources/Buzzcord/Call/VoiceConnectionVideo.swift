@@ -35,18 +35,16 @@ final class VideoLine: @unchecked Sendable {
         ["name": "H264", "type": "video", "priority": 1000, "payload_type": Int(VideoSender.type), "rtx_payload_type": Int(VideoSender.repairType), "encode": true, "decode": true],
     ]
 
-    // The SSRCs the voice server gives us in op 2.
+    // The SSRCs the voice server gives us in op 2. It says they're inactive: we haven't sent anything yet.
     func ready(_ d: JObj) {
-        if let s = VideoLine.streams(d).first { sender = VideoSender(s.own, s.repair) }
+        if let s = d.objs("streams").lazy.compactMap(VideoLine.ssrcs).first { sender = VideoSender(s.own, s.repair) }
         VoiceConnection.trace(sender != nil ? "video is available" : "the voice server offers no video")
     }
 
-    // Every active stream's SSRC, and the one its repairs come on.
-    private static func streams(_ d: JObj) -> [(own: UInt32, repair: UInt32)] {
-        d.objs("streams").compactMap { s in
-            let own = UInt32(truncatingIfNeeded: s.long("ssrc")), repair = UInt32(truncatingIfNeeded: s.long("rtx_ssrc"))
-            return own == 0 || s.has("active") && !s.bool("active") ? nil : (own, repair != 0 ? repair : own &+ 1)
-        }
+    // A stream's SSRC, and the one its repairs come on.
+    private static func ssrcs(_ s: JObj) -> (own: UInt32, repair: UInt32)? {
+        let own = UInt32(truncatingIfNeeded: s.long("ssrc")), repair = UInt32(truncatingIfNeeded: s.long("rtx_ssrc"))
+        return own == 0 ? nil : (own, repair != 0 ? repair : own &+ 1)
     }
 
     func up() {
@@ -102,7 +100,8 @@ final class VideoLine: @unchecked Sendable {
 
     // One encoded picture (Annex B). timestamp: 90 kHz.
     func send(_ frame: [UInt8], _ timestamp: UInt32) {
-        guard sending, !unwatched, line.isReady, let sender else { return }
+        guard sending, line.isReady, let sender else { return }
+        if unwatched { unwanted += 1; return }
         guard let sealed = line.dave.encryptVideo(H264.withPlainSettings(frame)) else { heldBack += 1; return }
         // Far behind: what's waiting is old news, and a fresh picture gets there sooner.
         if outgoing.count > 1500 {
@@ -153,7 +152,7 @@ final class VideoLine: @unchecked Sendable {
 
     // Op 12: which SSRCs carry someone's video.
     func state(_ uid: UInt64, _ d: JObj) {
-        var now = VideoLine.streams(d)
+        var now = d.objs("streams").filter { !$0.has("active") || $0.bool("active") }.compactMap(VideoLine.ssrcs)
         let main = UInt32(truncatingIfNeeded: d.long("video_ssrc"))
         if main != 0 && d.arr("streams") == nil { now.append((main, main &+ 1)) }
         for (ssrc, r) in receivers where r.user == uid && !now.contains(where: { $0.own == ssrc }) { remove(ssrc) }
@@ -248,15 +247,15 @@ final class VideoLine: @unchecked Sendable {
         line.sendRtcp(w.toArray() + Rtcp.remb(line.ssrc, 20_000_000, live.map(\.ssrc)))
     }
 
-    private var sentPictures = 0, heldBack = 0, shownPictures = 0, videoPackets = 0, repaired = 0
+    private var sentPictures = 0, heldBack = 0, unwanted = 0, shownPictures = 0, videoPackets = 0, repaired = 0
     private var lastStats = Date()
 
     private func log(_ now: Date) {
         if now.timeIntervalSince(lastStats) < 10 { return }
         lastStats = now
-        if sentPictures + heldBack + videoPackets == 0 { return }
-        VoiceConnection.trace("\(kind.rawValue) last 10 s: sent \(sentPictures) pictures (\(heldBack) held back until encrypted, \(repaired) packets sent again) at "
+        if sentPictures + heldBack + unwanted + videoPackets == 0 { return }
+        VoiceConnection.trace("\(kind.rawValue) last 10 s: sent \(sentPictures) pictures (\(heldBack) held back until encrypted, \(unwanted) nobody asked for, \(repaired) packets sent again) at "
             + "\((pilot?.current ?? 0) / 1000) kbit/s; received \(videoPackets) packets, \(shownPictures) pictures")
-        sentPictures = 0; heldBack = 0; shownPictures = 0; videoPackets = 0; repaired = 0
+        sentPictures = 0; heldBack = 0; unwanted = 0; shownPictures = 0; videoPackets = 0; repaired = 0
     }
 }
