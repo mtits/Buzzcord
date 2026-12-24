@@ -47,6 +47,7 @@ namespace Buzzcord
             foreach (var id in Favorites.Pinned(s))
             {
                 var c = s.FindChannel(id);
+                if (Favorites.PinnedServer(s, id) != null) pins.Add(id);
                 if (c == null) continue;
                 pins.Add(id);
                 if (listed.Add(id)) chats.Add(Chat(s, c, previews));
@@ -71,7 +72,7 @@ namespace Buzzcord
                         mentions += s.MentionCount(c.Id);
                         if (s.IsUnread(c) && g.CanView(c, s.Me.Id)) unread++;
                     }
-                guilds.Add(Json.O("id", g.Id, "name", g.Name, "icon", g.IconUrl(128), "muted", s.IsGuildMuted(g.Id), "unread", unread, "mentions", mentions));
+                guilds.Add(Json.O("id", g.Id, "name", g.Name, "icon", g.IconUrl(128), "muted", s.IsGuildMuted(g.Id), "unread", unread, "mentions", mentions, "pinned", Favorites.IsServerPinned(s, g.Id)));
                 if (gid == openGuild) o["guild"] = Json.O("id", g.Id, "groups", Channels(s, g, previews, ids));
             }
             o["guilds"] = guilds;
@@ -175,6 +176,42 @@ namespace Buzzcord
                 if (n == 0) n = a.Position.CompareTo(b.Position);
                 return n != 0 ? n : Snowflake.Compare(a.Id, b.Id);
             });
+            return list;
+        }
+
+        // ---- unread, mentions and notifications ----
+
+        public static JObj UnreadRow(Session s, string channelId, int count, UnreadForm.Detail d)
+        {
+            var c = s.FindChannel(channelId);
+            var o = Json.O("key", s.TokenKey, "id", channelId, "count", (long)count, "canOpen", c != null, "title", UnreadForm.TitleOf(s, c, d), "kind", UnreadForm.KindOf(s, c, count),
+                "when", UnreadForm.When(c != null && c.LastMessageId != null ? c.LastMessageId : d != null ? d.LastId : null));
+            if (d != null) { o["lines"] = d.Previews; o["problem"] = d.Problem; }
+            return o;
+        }
+
+        // One page of Discord's mentions inbox, newest first.
+        public static List<object> Mentions(Session s, IEnumerable<JObj> page)
+        {
+            var list = new List<object>();
+            foreach (var m in page)
+            {
+                var c = s.FindChannel(m.Str("channel_id"));
+                var o = Message(s, m);
+                o["where"] = c != null ? s.ChannelTitle(c) : "a channel you can't see";
+                o["canOpen"] = c != null;
+                list.Add(o);
+            }
+            return list;
+        }
+
+        // Every alert Buzzcord raised, newest first.
+        public static List<object> Alerts(Session s)
+        {
+            var list = new List<object>();
+            foreach (var a in Notifier.History(s))
+                list.Add(Json.O("kind", a.Kind.ToString(), "title", a.Title, "text", a.Text, "channel", a.ChannelId, "user", a.UserId, "fresh", !a.Seen,
+                    "time", (a.Time.ToUniversalTime() - new DateTime(1970, 1, 1)).TotalSeconds));
             return list;
         }
 

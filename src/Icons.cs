@@ -12,7 +12,8 @@ namespace Buzzcord
     // colours. No image files to ship.
     public static class Icons
     {
-        // Window colours follow the theme (see Theme); the app icon always uses the brand purple.
+        // Window colours follow the theme (see Theme). The app icon follows the layout and theme too,
+        // except the one inside the exe, which is always the classic brand purple.
         public static Color Purple { get { return Theme.Accent; } }
         public static Color PurpleLight { get { return Theme.AccentLight; } }
         public static Color HeaderTop { get { return Theme.HeaderTop; } }
@@ -20,6 +21,7 @@ namespace Buzzcord
         public static Color GroupBack { get { return Theme.GroupBack; } }
         public static Color Panel { get { return Theme.Panel; } }
         static readonly Color BrandPurple = Color.FromArgb(0x5B, 0x2C, 0x8F), BrandPurpleLight = Color.FromArgb(0x9D, 0x7B, 0xC9);
+        public static bool ModernIcon;   // the modern layout's flat icon, instead of the classic one
 
         static readonly Dictionary<string, Bitmap> statusCache = new Dictionary<string, Bitmap>();
 
@@ -104,7 +106,7 @@ namespace Buzzcord
         // badge: a red dot in the corner, for "something's unread" in the tray.
         public static Icon AppIcon(int size, bool badge)
         {
-            using (var bmp = AppBitmap(size))
+            using (var bmp = AppBitmap(size, ModernIcon, Theme.IsDark))
             {
                 if (badge)
                     using (var g = Graphics.FromImage(bmp))
@@ -140,8 +142,20 @@ namespace Buzzcord
         }
 
         // Purple speech bubble with a yellow smiley: Buzzcord's own mark.
-        public static Bitmap AppBitmap(int size)
+        // Every open window's icon, after the layout or theme changed.
+        public static void Refresh()
         {
+            foreach (Form f in Application.OpenForms) if (f.ShowIcon) f.Icon = AppIcon(32);
+        }
+
+        public static Bitmap AppBitmap(int size) { return AppBitmap(size, false, false); }
+
+        // Classic: the purple bubble with the yellow smiley. Modern: the same bubble, flat, with a
+        // plain smile. Both get lighter in dark mode, to stand out on a dark taskbar.
+        public static Bitmap AppBitmap(int size, bool modern, bool dark)
+        {
+            Color top = modern ? (dark ? Color.FromArgb(0xC4, 0xB0, 0xFF) : Color.FromArgb(0x8A, 0x68, 0xF0)) : dark ? Color.FromArgb(0xD2, 0xBD, 0xF5) : BrandPurpleLight;
+            Color bottom = modern ? (dark ? Color.FromArgb(0x8F, 0x70, 0xF0) : Color.FromArgb(0x5A, 0x35, 0xC4)) : dark ? Color.FromArgb(0x8E, 0x5F, 0xC8) : BrandPurple;
             var b = new Bitmap(size, size);
             using (var g = Graphics.FromImage(b))
             {
@@ -158,8 +172,20 @@ namespace Buzzcord
                     path.AddLine(r.X + r.Width * 0.22f, r.Bottom, r.X + rad / 2, r.Bottom);
                     path.AddArc(r.X, r.Bottom - rad, rad, rad, 90, 90);
                     path.CloseFigure();
-                    using (var br = new LinearGradientBrush(new RectangleF(0, 0, s, s), BrandPurpleLight, BrandPurple, 90f))
+                    using (var br = new LinearGradientBrush(new RectangleF(0, 0, s, s), top, bottom, 90f))
                         g.FillPath(br, path);
+                }
+                if (modern)
+                {
+                    Color ink = dark ? Color.FromArgb(0x24, 0x17, 0x4E) : Color.White;
+                    using (var br = new SolidBrush(ink))
+                    {
+                        g.FillEllipse(br, s * 0.29f, s * 0.25f, s * 0.12f, s * 0.15f);
+                        g.FillEllipse(br, s * 0.59f, s * 0.25f, s * 0.12f, s * 0.15f);
+                    }
+                    using (var pen = new Pen(ink, Math.Max(1.4f, s * 0.085f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                        g.DrawArc(pen, s * 0.27f, s * 0.24f, s * 0.46f, s * 0.38f, 25, 130);
+                    return b;
                 }
                 var face = Status("online", (int)(s * 0.56f)); // cached: don't dispose
                 g.DrawImage(face, s * 0.22f, s * 0.12f, s * 0.56f, s * 0.56f);

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -57,6 +57,7 @@ namespace Buzzcord
 
         public void ShowAlerts()
         {
+            if (app.Modern != null) { app.Modern.ShowInbox(Session, "mentions"); return; }
             if (alerts == null || alerts.IsDisposed)
             {
                 alerts = new AlertsForm(Session, this);
@@ -645,19 +646,30 @@ namespace Buzzcord
                 });
             };
 
-            // Favorites: channels and chats you pinned, in the order you pinned them.
+            // Favorites: the chats and channels you pinned, then the servers, in the order you pinned them.
             var pinned = new List<Channel>();
-            foreach (var id in Favorites.Pinned(s)) { var c = s.FindChannel(id); if (c != null) pinned.Add(c); }
+            var pinnedServers = new List<Guild>();
+            foreach (var id in Favorites.Pinned(s))
+            {
+                var c = s.FindChannel(id);
+                var g = Favorites.PinnedServer(s, id);
+                if (c != null) pinned.Add(c); else if (g != null) pinnedServers.Add(g);
+            }
             sections["Favorites"] = () =>
             {
-                if (pinned.Count == 0) return;
-                AddGroup(rows, "Favorites", "Favorites (" + pinned.Count + ")" + UnreadNote(s, id => pinned.Exists(c => c.Id == id)), () =>
+                if (pinned.Count + pinnedServers.Count == 0) return;
+                AddGroup(rows, "Favorites", "Favorites (" + (pinned.Count + pinnedServers.Count) + ")" + UnreadNote(s, id => pinned.Exists(c => c.Id == id) || pinnedServers.Exists(g => g.Channels.ContainsKey(id))), () =>
                 {
                     foreach (var c in pinned)
                     {
                         if (c.IsDm) rows.Add(new Row { Kind = Kind.Dm, Channel = c, Id = c.RecipientIds.Count > 0 ? c.RecipientIds[0] : null, Key = "fav" + c.Id, Height = 36 });
                         else if (c.IsGroup) rows.Add(new Row { Kind = Kind.Group, Channel = c, Key = "fav" + c.Id, Height = 24 });
                         else rows.Add(new Row { Kind = Kind.Channel, Channel = c, Guild = s.GuildOf(c), Key = "fav" + c.Id, Height = 20, ShowGuild = true });
+                    }
+                    foreach (var g in pinnedServers)
+                    {
+                        rows.Add(new Row { Kind = Kind.Guild, Guild = g, Key = "favg" + g.Id, Height = 24, Text = g.Name });
+                        if (IsOpen("favg" + g.Id, g.Id)) AddServerChannels(rows, g, "fav");
                     }
                 });
             };
@@ -722,32 +734,9 @@ namespace Buzzcord
                 {
                     Guild g;
                     if (!s.Guilds.TryGetValue(gid, out g)) continue;
-                    bool open = !collapsed.Contains("g" + gid) && !(collapsed.Contains("guilds") && !collapsed.Contains("open:" + gid));
+                    bool open = IsOpen("g" + gid, gid);
                     rows.Add(new Row { Kind = Kind.Guild, Guild = g, Key = "g" + gid, Height = 24, Text = g.Name });
-                    if (!open) continue;
-                    var visible = new List<Channel>();
-                    foreach (var c in g.Channels.Values) if ((c.IsText || c.IsVoice) && g.CanView(c, s.Me.Id)) visible.Add(c);
-                    var cats = new Dictionary<string, Channel>();
-                    foreach (var c in g.Channels.Values) if (c.IsCategory) cats[c.Id] = c;
-                    visible.Sort((a, b) =>
-                    {
-                        Channel ca, cb;
-                        int pa = a.ParentId != null && cats.TryGetValue(a.ParentId, out ca) ? ca.Position : -1;
-                        int pb = b.ParentId != null && cats.TryGetValue(b.ParentId, out cb) ? cb.Position : -1;
-                        if (pa != pb) return pa.CompareTo(pb);
-                        if (a.ParentId != b.ParentId) return string.CompareOrdinal(a.ParentId ?? "", b.ParentId ?? "");
-                        return a.Position != b.Position ? a.Position.CompareTo(b.Position) : Snowflake.Compare(a.Id, b.Id);
-                    });
-                    string lastParent = "\0";
-                    foreach (var c in visible)
-                    {
-                        Channel cat;
-                        if (c.ParentId != lastParent && c.ParentId != null && cats.TryGetValue(c.ParentId, out cat))
-                            rows.Add(new Row { Kind = Kind.Category, Text = (cat.Name ?? "").ToUpperInvariant(), Height = 17, Indent = 14 });
-                        lastParent = c.ParentId;
-                        if (c.IsVoice) AddVoiceChannel(rows, c, g, 14, false);
-                        else rows.Add(new Row { Kind = Kind.Channel, Channel = c, Guild = g, Key = "c" + c.Id, Height = 20, Indent = 14 });
-                    }
+                    if (open) AddServerChannels(rows, g, "");
                 }
             });
 
@@ -757,6 +746,35 @@ namespace Buzzcord
                 if (sections.TryGetValue(key, out add)) add();
             }
             Fill(rows);
+        }
+
+        // One server's channels by category. keys: tells apart the same rows under Favorites and Servers.
+        void AddServerChannels(List<Row> rows, Guild g, string keys)
+        {
+            var s = Session;
+            var visible = new List<Channel>();
+            foreach (var c in g.Channels.Values) if ((c.IsText || c.IsVoice) && g.CanView(c, s.Me.Id)) visible.Add(c);
+            var cats = new Dictionary<string, Channel>();
+            foreach (var c in g.Channels.Values) if (c.IsCategory) cats[c.Id] = c;
+            visible.Sort((a, b) =>
+            {
+                Channel ca, cb;
+                int pa = a.ParentId != null && cats.TryGetValue(a.ParentId, out ca) ? ca.Position : -1;
+                int pb = b.ParentId != null && cats.TryGetValue(b.ParentId, out cb) ? cb.Position : -1;
+                if (pa != pb) return pa.CompareTo(pb);
+                if (a.ParentId != b.ParentId) return string.CompareOrdinal(a.ParentId ?? "", b.ParentId ?? "");
+                return a.Position != b.Position ? a.Position.CompareTo(b.Position) : Snowflake.Compare(a.Id, b.Id);
+            });
+            string lastParent = "\0";
+            foreach (var c in visible)
+            {
+                Channel cat;
+                if (c.ParentId != lastParent && c.ParentId != null && cats.TryGetValue(c.ParentId, out cat))
+                    rows.Add(new Row { Kind = Kind.Category, Text = (cat.Name ?? "").ToUpperInvariant(), Height = 17, Indent = 14 });
+                lastParent = c.ParentId;
+                if (c.IsVoice) AddVoiceChannel(rows, c, g, 14, false, keys);
+                else rows.Add(new Row { Kind = Kind.Channel, Channel = c, Guild = g, Key = keys + "c" + c.Id, Height = 20, Indent = 14 });
+            }
         }
 
         // Friends who are in a game, by game name and then by their name.
@@ -825,13 +843,13 @@ namespace Buzzcord
         }
 
         // A voice channel, then the people in it.
-        void AddVoiceChannel(List<Row> rows, Channel c, Guild g, int indent, bool showGuild)
+        void AddVoiceChannel(List<Row> rows, Channel c, Guild g, int indent, bool showGuild, string keys = "")
         {
-            rows.Add(new Row { Kind = Kind.VoiceChannel, Channel = c, Guild = g, Key = "v" + c.Id, Height = 20, Indent = indent, ShowGuild = showGuild });
+            rows.Add(new Row { Kind = Kind.VoiceChannel, Channel = c, Guild = g, Key = keys + "v" + c.Id, Height = 20, Indent = indent, ShowGuild = showGuild });
             var members = Session.VoiceMembers(c.Id);
             members.Sort((a, b) => string.Compare(Session.NameOf(a), Session.NameOf(b), StringComparison.CurrentCultureIgnoreCase));
             foreach (var uid in members)
-                rows.Add(new Row { Kind = Kind.VoiceUser, Id = uid, Channel = c, Guild = g, Key = "vu" + c.Id + "/" + uid, Height = 20, Indent = indent + 16 });
+                rows.Add(new Row { Kind = Kind.VoiceUser, Id = uid, Channel = c, Guild = g, Key = keys + "vu" + c.Id + "/" + uid, Height = 20, Indent = indent + 16 });
         }
 
         void AddGroup(List<Row> rows, string key, string text, Action children)
@@ -865,6 +883,13 @@ namespace Buzzcord
             UpdateCard();
         }
 
+        // Whether a server's row (by its key) shows its channels.
+        bool IsOpen(string key, string gid)
+        {
+            if (key.StartsWith("fav")) return collapsed.Contains("open" + key);
+            return !collapsed.Contains("g" + gid) && !(collapsed.Contains("guilds") && !collapsed.Contains("open:" + gid));
+        }
+
         void Toggle(Row r)
         {
             if (r.Kind == Kind.Header)
@@ -883,9 +908,10 @@ namespace Buzzcord
             else if (r.Kind == Kind.Guild)
             {
                 // Servers start collapsed ("guilds"); "open:<id>" remembers which were opened.
+                // Under Favorites a server opens on its own ("openfavg<id>").
                 string gid = r.Guild.Id;
-                bool isOpen = !collapsed.Contains("g" + gid) && !(collapsed.Contains("guilds") && !collapsed.Contains("open:" + gid));
-                if (isOpen) { collapsed.Add("g" + gid); collapsed.Remove("open:" + gid); }
+                if (r.Key.StartsWith("fav")) { if (!collapsed.Remove("open" + r.Key)) collapsed.Add("open" + r.Key); }
+                else if (IsOpen(r.Key, gid)) { collapsed.Add("g" + gid); collapsed.Remove("open:" + gid); }
                 else { collapsed.Remove("g" + gid); collapsed.Add("open:" + gid); }
             }
             Rebuild();
@@ -1030,6 +1056,13 @@ namespace Buzzcord
         // Pin / follow items at the top of a row's menu (chats and channels only).
         void AddFavoriteItems(ContextMenuStrip menu, Row r)
         {
+            if (r.Kind == Kind.Guild)
+            {
+                string gid = r.Guild.Id;
+                bool on = Favorites.IsServerPinned(Session, gid);
+                menu.Items.Add(on ? "Unpin server from Favorites" : "Pin server to Favorites", null, (s, e) => Favorites.SetServerPinned(Session, gid, !on));
+                return;
+            }
             Channel c = r.Channel;
             if (c == null && r.Kind == Kind.Friend && r.Id != null)
                 foreach (var pc in Session.PrivateChannels.Values)
@@ -1136,7 +1169,7 @@ namespace Buzzcord
                         int mentions = 0;
                         foreach (var c in r.Guild.Channels.Values)
                             if (c.IsText) mentions += s.MentionCount(c.Id);
-                        bool open = !collapsed.Contains("g" + r.Guild.Id) && !(collapsed.Contains("guilds") && !collapsed.Contains("open:" + r.Guild.Id));
+                        bool open = IsOpen(r.Key, r.Guild.Id);
                         string text = (open ? "▾ " : "▸ ") + r.Guild.Name + (mentions > 0 ? " (" + mentions + ")" : "");
                         DrawText(g, text, mentions > 0 ? fNameBold : fName, muted ? Theme.SubText : Theme.Text, x + S(22), b.Y + S(5), b.Right - x - S(26), S(15));
                         break;

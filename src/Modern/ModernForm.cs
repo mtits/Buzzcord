@@ -50,6 +50,7 @@ namespace Buzzcord
         DateTime lastTyping = DateTime.MinValue;
         bool pageReady, pageShowing, failed, membersDirty, callDirty = true;
         string pendingKey, pendingChannel;
+        JObj pendingInbox;
         int badge = -1;
 
         public bool Exiting;
@@ -300,6 +301,29 @@ namespace Buzzcord
             else { pendingKey = s.TokenKey; pendingChannel = channelId; }
         }
 
+        // The page's own Unread / Mentions / Notifications panel. s: null keeps the account on screen.
+        public void ShowInbox(Session s, string tab)
+        {
+            ShowWindow();
+            var o = Json.O("key", s != null ? s.TokenKey : null, "tab", tab);
+            if (pageReady) Event("inbox", o); else pendingInbox = o;
+        }
+
+        // Every unread chat on every account, with its newest messages.
+        async Task<object> Unread()
+        {
+            var waiting = new List<Task<JObj>>();
+            foreach (var a in accounts)
+                foreach (var e in a.Session.UnreadEntries())
+                    if (waiting.Count < 40) waiting.Add(UnreadRow(a.Session, e.Key, e.Value));
+            return new List<object>(await Task.WhenAll(waiting));
+        }
+
+        static async Task<JObj> UnreadRow(Session s, string channelId, int count)
+        {
+            return ModernModel.UnreadRow(s, channelId, count, await UnreadForm.Fetch(s, channelId, count));
+        }
+
         // The chat is on screen and this window is in front: its messages count as seen.
         public bool IsReading(Session s, string channelId)
         {
@@ -448,7 +472,9 @@ namespace Buzzcord
                     SendAccounts();
                     foreach (var x in accounts) SendState(x);
                     if (pendingChannel != null) Event("open", Json.O("key", pendingKey, "channel", pendingChannel));
+                    if (pendingInbox != null) Event("inbox", pendingInbox);
                     pendingKey = pendingChannel = null;
+                    pendingInbox = null;
                     return Json.O("settings", SettingsNow(), "dark", Theme.IsDark);
                 case "log": Program.Log("modern page: " + (str(0) ?? "").Substring(0, Math.Min(400, (str(0) ?? "").Length))); return true;
                 case "openUrl": OpenWeb(str(0)); return true;
@@ -460,6 +486,7 @@ namespace Buzzcord
                 case "paste": return AttachFiles(await PasteFiles());
                 case "detach": attached.Remove(str(0)); return true;
                 case "close": LeaveChat(); return true;
+                case "unread": return await Unread();
                 case "hangup": VoiceManager.Leave(); return true;
                 case "mute": if (VoiceManager.Current != null) VoiceManager.Current.SetMuted(!VoiceManager.Current.Muted); return true;
                 case "deafen": if (VoiceManager.Current != null) VoiceManager.Current.SetDeafened(!VoiceManager.Current.Deafened); return true;
@@ -483,7 +510,19 @@ namespace Buzzcord
                 case "custom": s.SetCustomStatus(str(1)); a.Dirty = true; return true;
                 case "shares": PresenceManager.Instance.SetShares(s, yes(1)); a.Dirty = true; return true;
                 case "hiddenGame": BeginInvoke((Action)a.Window.ExplainHiddenGame); return true;
-                case "alerts": BeginInvoke((Action)a.Window.ShowAlerts); return true;
+                case "mentions":
+                    var page = new List<JObj>();
+                    var found = AlertsForm.MentionsForTest != null ? AlertsForm.MentionsForTest(id)
+                        : await s.Api.Get("/users/@me/mentions?limit=25&roles=true&everyone=true" + (id != null ? "&before=" + id : "")) as List<object>;
+                    foreach (var o in found ?? new List<object>()) if (o is JObj) page.Add((JObj)o);
+                    return Json.O("list", ModernModel.Mentions(s, page), "more", page.Count == 25);
+                case "alerts":
+                    var log = ModernModel.Alerts(s);
+                    Notifier.MarkSeen(s);
+                    return log;
+                case "clearAlerts": Notifier.Clear(s); return true;
+                case "readUnread": UnreadForm.MarkRead(s, id, null); return true;
+                case "pinServer": Favorites.SetServerPinned(s, id, yes(2)); return true;
                 case "blocked": BlockedForm.Open(s); return true;
                 case "savedAll": BuddyListForm.OpenFolder(Path.Combine(Settings.SaveFolder, AutoSaver.Clean(s.Me != null ? s.Me.Username : ""))); return true;
                 case "signOut": BeginInvoke((Action)(() => app.RemoveAccount(a.Window, "signed out from the modern layout"))); return true;

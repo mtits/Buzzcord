@@ -47,7 +47,7 @@ function drawMe(a) {
   fill(meBox, h('button.mecard', { type: 'button', title: 'Your status', onclick: e => accountMenu(e, a) }, withDot(avatar(a.me, me.name, me.pic, 38), a.shown),
     h('span.mid', null, h('b.name', null, me.name), h('small.line', null, STATUS[a.shown] + (a.shown !== a.status ? ' (idle)' : '') + ', ' + (a.game ? line : line.toLowerCase() === 'set a status message' ? 'set a status message' : line)))),
     a.gameHidden && h('button.tag.bad', { type: 'button', title: 'Friends can’t see your game. Click to see why.', onclick: () => host('hiddenGame', a.key) }, 'Game hidden'),
-    h('span.bellwrap', null, iconBtn('bell', a.alerts ? 'Mentions and notifications, ' + a.alerts + ' new' : 'Mentions and notifications (Ctrl+M)', () => host('alerts', a.key)), a.alerts ? h('span.badge.hot', null, a.alerts > 99 ? '99+' : a.alerts) : null));
+    h('span.bellwrap', null, iconBtn('bell', a.alerts ? 'Mentions and notifications, ' + a.alerts + ' new' : 'Mentions and notifications (Ctrl+M)', () => openInbox(a.alerts ? 'alerts' : a.unread ? 'unread' : 'mentions')), a.alerts ? h('span.badge.hot', null, a.alerts > 99 ? '99+' : a.alerts) : null));
 }
 const callIsIn = (a, id) => S.call && S.call.key === a.key && S.call.channel === id;
 
@@ -92,10 +92,12 @@ function requestRow(a, id, mine) {
     h('span.mid', null, h('span.name', null, p.name), h('span.line', null, mine ? 'Request sent' : '@' + p.user)), mine ? act('Cancel', 'remove') : [act('Accept', 'accept', 'primary'), act('Ignore', 'remove')]);
 }
 function serverRow(a, g) {
-  return h('button.row.slim' + (g.unread ? '.unread' : ''), { type: 'button', 'data-id': 'g' + g.id, onclick: () => openServer(a, g.id), oncontextmenu: e => showMenu(e, [['Open', () => openServer(a, g.id)], ['Mark server as read', () => say('readGuild', a.key, g.id)]]) },
+  return h('button.row.slim' + (g.unread ? '.unread' : ''), { type: 'button', 'data-id': 'g' + g.id, onclick: () => openServer(a, g.id), oncontextmenu: e => showMenu(e, [['Open', () => openServer(a, g.id)], ...serverItems(a, g)]) },
     avatar(g.id, g.name, g.icon, 34, true), h('span.mid', null, h('span.top', null, h('span.name', null, g.name), g.muted && h('span.muted', { title: 'Muted' }, icon('mute', 13))),
       h('span.line', null, g.unread ? plural(g.unread, 'unread channel') : 'Nothing new')), g.mentions ? h('span.badge.hot', { title: plural(g.mentions, 'mention') }, g.mentions) : g.unread ? h('span.newdot' + (g.muted ? '.quiet' : '')) : null, h('span.more', null, icon('back', 14)));
 }
+
+const serverItems = (a, g) => [[g.pinned ? 'Unpin from Favorites' : 'Pin to Favorites', () => say('pinServer', a.key, g.id, !g.pinned)], ['Mark server as read', () => say('readGuild', a.key, g.id)]];
 
 // A row is kept until something it shows changes, so scrolling, focus and pictures stay put.
 function kept(key, what, make) {
@@ -116,12 +118,12 @@ function sections(a) {
   const online = a.friends.filter(f => person(a, f).status !== 'offline').sort(byName), offline = a.friends.filter(f => person(a, f).status === 'offline').sort(byName);
   const chats = (list, tag, where) => list.map(c => () => keptChat(a, c, tag, where)), dms = a.chats.filter(c => c.kind === 'dm').sort(recent), groups = a.chats.filter(c => c.kind === 'group').sort(recent);
   const fresh = list => list.filter(c => c.unread || c.mentions).length;
-  const pins = a.pins.map(id => a.chats.find(c => c.id === id)).filter(Boolean);
+  const pins = a.pins.map(id => a.chats.find(c => c.id === id)).filter(Boolean), servers = a.pins.map(id => a.guilds.find(g => 'g' + g.id === id)).filter(Boolean), server = tag => g => () => kept(tag + g.id, g, () => serverRow(a, g));
   const playing = online.filter(f => person(a, f).game).sort((x, y) => person(a, x).game.localeCompare(person(a, y).game) || byName(x, y));
   return {
-    Favorites: { rows: chats(pins, 'v', true), fresh: fresh(pins) }, Recent: { rows: chats(dms, 'c'), fresh: fresh(dms) }, Groups: { rows: chats(groups, 'c'), fresh: fresh(groups) },
+    Favorites: { rows: chats(pins, 'v', true).concat(servers.map(server('w'))), fresh: fresh(pins) + servers.filter(g => g.mentions).length }, Recent: { rows: chats(dms, 'c'), fresh: fresh(dms) }, Groups: { rows: chats(groups, 'c'), fresh: fresh(groups) },
     Playing: { rows: playing.map(f => () => keptFriend(a, f, 'y')) }, Friends: { rows: online.map(f => () => keptFriend(a, f, 'f')), note: online.length + ' of ' + a.friends.length }, Offline: { rows: offline.map(f => () => keptFriend(a, f, 'f')) },
-    Servers: { rows: a.guilds.map(g => () => kept('g' + g.id, g, () => serverRow(a, g))), fresh: a.guilds.filter(g => g.mentions).length },
+    Servers: { rows: a.guilds.map(server('g')), fresh: a.guilds.filter(g => g.mentions).length },
     Requests: { rows: [...a.incoming.map(f => () => kept('p' + f, person(a, f), () => requestRow(a, f, false))), ...a.outgoing.map(f => () => kept('p' + f, person(a, f), () => requestRow(a, f, true)))], fresh: a.incoming.length }
   };
 }
@@ -166,7 +168,7 @@ function leaveServer(a) { UI.server.delete(a.key); quiet(host('guild', a.key, nu
 
 function serverRows(a, id) {
   const g = a.guilds.find(x => x.id === id); if (!g) { UI.server.delete(a.key); return []; }
-  const out = [h('div.srvhead', null, iconBtn('back', 'Back to all chats', () => leaveServer(a)), avatar(g.id, g.name, g.icon, 34, true), h('b.name', null, g.name), h('span.grow'), iconBtn('dots', 'More', e => showMenu(e, [['Mark server as read', () => say('readGuild', a.key, g.id)]])))];
+  const out = [h('div.srvhead', null, iconBtn('back', 'Back to all chats', () => leaveServer(a)), avatar(g.id, g.name, g.icon, 34, true), h('b.name', null, g.name), h('span.grow'), iconBtn('dots', 'More', e => showMenu(e, serverItems(a, g))))];
   if (!a.guild || a.guild.id !== id) return out.concat(h('p.empty', null, 'Loading…'));
   const closed = closedNow();
   for (const s of a.guild.groups) {

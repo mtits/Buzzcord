@@ -14,7 +14,7 @@ namespace Buzzcord
     {
         static UnreadForm shared;
 
-        class Detail
+        public class Detail
         {
             public List<string> Previews = new List<string>();
             public string Title, LastId, Problem;
@@ -32,6 +32,7 @@ namespace Buzzcord
 
         public static void Open(AppContext app)
         {
+            if (app.Modern != null) { app.Modern.ShowInbox(null, "unread"); return; }
             if (shared == null || shared.IsDisposed) shared = new UnreadForm(app);
             shared.Rebuild(true);
             shared.Show();
@@ -180,7 +181,7 @@ namespace Buzzcord
             return row;
         }
 
-        static string TitleOf(Session s, Channel c, Detail d)
+        public static string TitleOf(Session s, Channel c, Detail d)
         {
             if (c != null)
             {
@@ -191,7 +192,7 @@ namespace Buzzcord
             return d != null && d.Title != null ? d.Title : "A thread or channel";
         }
 
-        static string KindOf(Session s, Channel c, int count)
+        public static string KindOf(Session s, Channel c, int count)
         {
             string mentions = count == 1 ? "1 mention" : count + " mentions";
             if (c == null || !c.IsPrivate) return mentions;
@@ -199,7 +200,7 @@ namespace Buzzcord
             return s.ReadStates.ContainsKey(c.Id) ? what : what + ", never opened";
         }
 
-        static string When(string id)
+        public static string When(string id)
         {
             if (id == null) return "";
             var d = DateTime.Now - Snowflake.Time(id);
@@ -225,6 +226,15 @@ namespace Buzzcord
         // The unread messages themselves: the newest few in a DM or group, and in a server channel
         // the ones that mention you.
         async void LoadDetail(Session s, string channelId, int count, string key)
+        {
+            var d = await Fetch(s, channelId, count);
+            loading.Remove(key);
+            if (IsDisposed) return;
+            details[key] = d;
+            Rebuild(false);
+        }
+
+        public static async Task<Detail> Fetch(Session s, string channelId, int count)
         {
             var d = new Detail { Count = count };
             try
@@ -281,24 +291,26 @@ namespace Buzzcord
             {
                 d.Problem = "Couldn't load the messages: " + ex.Message;
             }
-            loading.Remove(key);
-            if (IsDisposed) return;
-            details[key] = d;
-            Rebuild(false);
+            return d;
         }
 
         void MarkRead(Session s, string channelId)
         {
             string key = Key(s, channelId);
-            var c = s.FindChannel(channelId);
             Detail d;
             details.TryGetValue(key, out d);
+            MarkRead(s, channelId, d != null ? d.LastId : null);
+            details.Remove(key);
+            Rebuild(false);
+        }
+
+        public static void MarkRead(Session s, string channelId, string lastId)
+        {
+            var c = s.FindChannel(channelId);
             if (c != null && c.LastMessageId != null) s.MarkRead(c);
             // Nothing known about its messages (a deleted channel, or one you lost access to): read up
             // to now, or the red dot could never be cleared.
-            else s.MarkRead(channelId, d != null && d.LastId != null ? d.LastId : Snowflake.At(DateTime.UtcNow));
-            details.Remove(key);
-            Rebuild(false);
+            else s.MarkRead(channelId, lastId ?? Snowflake.At(DateTime.UtcNow));
         }
 
         async void MarkAll()

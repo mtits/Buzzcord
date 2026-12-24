@@ -1398,6 +1398,19 @@ namespace Buzzcord
             var found = ModernModel.FindChannels(s, "CLIP", previews);
             Assert(found.Count == 1 && ((JObj)found[0]).Str("id") == "912", "search by channel name");
             Assert(ModernModel.FindChannels(s, "mods", previews).Count == 0, "search doesn't show hidden channels");
+
+            // A server in Favorites, in both layouts' order, and not mixed up with a chat of the same id.
+            Favorites.SetServerPinned(s, "900", true);
+            try
+            {
+                a = Json.ParseObj(Json.Write(ModernModel.Account(s, previews, "900")));
+                Assert(a.Arr("pins").Contains("g900") && a.Objs("guilds").First(g => g.Str("id") == "900").Bool("pinned"), "a pinned server");
+                Assert(!Favorites.IsPinned(s, "900") && Favorites.PinnedServer(s, "g900") == s.Guilds["900"] && Favorites.PinnedServer(s, "900") == null, "a server isn't a chat");
+            }
+            finally { Favorites.SetServerPinned(s, "900", false); }
+            Assert(!Favorites.IsServerPinned(s, "900"), "unpinned again");
+            var row = ModernModel.UnreadRow(s, "911", 2, null);
+            Assert(row.Str("title").StartsWith("#general") && row.Str("kind") == "2 mentions" && row.Bool("canOpen"), "an unread row");
             return sent.Length + " chars";
         }
 
@@ -1494,8 +1507,17 @@ namespace Buzzcord
             w.InjectHistoryForTest(talk("911"));
             Pump(800);
             Capture(w, Path.Combine(dir, "modern-server-dark.png"));
+            s.Mentions["912"] = 2;
+            UnreadForm.Open(app);
+            PageWait(w, "document.querySelectorAll('.inrow').length > 0", "unread messages inside the window");
+            Pump(500);
+            Capture(w, Path.Combine(dir, "modern-unread-dark.png"));
+            app.Windows[0].ShowAlerts();
+            PageWait(w, "inbox && inbox.tab === 'mentions'", "mentions inside the window");
             Theme.ForceForTest(false);
             PageWait(w, "document.documentElement.dataset.theme === 'light'", "light again");
+            foreach (var look in new[] { new[] { false, false }, new[] { false, true }, new[] { true, false }, new[] { true, true } })
+                using (var b = Icons.AppBitmap(128, look[0], look[1])) b.Save(Path.Combine(dir, "icon-" + (look[0] ? "modern" : "classic") + (look[1] ? "-dark" : "") + ".png"));
             // Back to classic from the page's own button, which closes the page that asked.
             ignored = w.ScriptForTest("host('do', 'classic')");
             for (int i = 0; i < 50 && app.Modern != null; i++) Pump(100);
@@ -1535,6 +1557,17 @@ namespace Buzzcord
             list.Height = Dpi.S(980);   // tall enough to show the server's channels, voice included
             Pump(800);
             Capture(list, Path.Combine(dir, "buddylist-servers.png"));
+            // The server pinned to Favorites and opened there; in Servers it stays as it was.
+            Favorites.SetServerPinned(s, "900", true);
+            Settings.Set("Collapsed." + s.TokenKey, "Offline|guilds|openfavg900");
+            var favorite = new BuddyListForm(s, app) { StartPosition = FormStartPosition.Manual, Location = new Point(360, 40), Size = Dpi.S(280, 980) };
+            favorite.Show();
+            Pump(1200);
+            Capture(favorite, Path.Combine(dir, "buddylist-favorite-server.png"));
+            favorite.Exiting = true;
+            favorite.Close();
+            Favorites.SetServerPinned(s, "900", false);
+            Settings.Set("Collapsed." + s.TokenKey, "Offline|guilds|open:900");
             list.Height = Dpi.S(620);
             IncomingCallForm.Open(list, s, "500", false);
             Pump(1200);

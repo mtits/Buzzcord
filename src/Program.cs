@@ -191,6 +191,8 @@ namespace Buzzcord
             PresenceManager.Instance.Detector.Enabled = Settings.GetBool("DetectGames", true);
 
             Theme.Init();
+            Icons.ModernIcon = ModernForm.Chosen;
+            Theme.Changed += FreshIcons;
             Notifier.App = this;
             tray.Icon = Icons.AppIcon(SystemInformation.SmallIconSize.Width);   // 24 px at 150%, drawn sharp
             tray.Text = "Buzzcord";
@@ -288,12 +290,22 @@ namespace Buzzcord
             return w;
         }
 
+        // The windows' and the tray's icon in the current look.
+        void FreshIcons()
+        {
+            Icons.Refresh();
+            foreach (var w in windows) w.Icon = Icons.AppIcon(32);
+            lastUnread = -1;
+            UpdateBadge();
+        }
+
         // Swaps the layout while running: same accounts, same connections.
         public void SetLayout(bool modern)
         {
             if (modern == (Modern != null)) return;
             Settings.Set("Layout", modern ? "modern" : "classic");
             Settings.Save();
+            Icons.ModernIcon = modern;
             if (modern)
             {
                 Modern = new ModernForm(this);
@@ -313,6 +325,7 @@ namespace Buzzcord
                 old.Exiting = true;
                 old.Close();
             }
+            FreshIcons();
         }
 
         public bool AddAccount()

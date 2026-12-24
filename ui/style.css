@@ -98,3 +98,6 @@ a.file{color:inherit}a.file:hover{text-decoration:none}a.file:hover b{text-decor
 .row.hit{align-items:flex-start;contain-intrinsic-size:auto 62px}.hittext{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;font-size:13px}.setpage .acts{margin-top:14px}
 @media(max-width:760px){.callpill span,.buzzb span{display:none}}
 .welcome{margin:auto;display:grid;justify-items:center;gap:10px;text-align:center;padding:24px;max-width:420px;color:var(--dim)}.welcome h1{margin:0;font-size:22px;color:var(--ink)}.welcome p{margin:0 0 6px}
+
+/* Unread, mentions and notifications. */
+.dialog.wide .inbox{display:grid;gap:8px;align-content:start;grid-template-columns:minmax(0,1fr)}.inhead{display:flex;align-items:center;justify-content:space-between;gap:10px}.inrow{background:var(--side);border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:grid;gap:4px;grid-template-columns:minmax(0,1fr)}.inrow.fresh{border-color:var(--accent);background:var(--soft)}.inrow .top{gap:8px}.inrow .acts{margin-top:4px}.inrow .btn{padding:5px 11px;font-size:13px}.inrow .text,.inrow .inline{overflow-wrap:anywhere;user-select:text}.inline{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

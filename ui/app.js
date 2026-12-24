@@ -34,7 +34,7 @@ addEventListener('keydown', e => {
   if ($('.layer')) return;
   const k = e.key.toLowerCase();
   if (e.ctrlKey && !e.altKey) {
-    if (k === 'k') searchFor(''); else if (k === 'f') CV ? searchChat() : searchFor(''); else if (k === 'n') addFriend(''); else if (k === 'm') host('alerts', S.cur); else if (k === 'u' && e.shiftKey) host('do', 'unread');
+    if (k === 'k') searchFor(''); else if (k === 'f') CV ? searchChat() : searchFor(''); else if (k === 'n') addFriend(''); else if (k === 'm') openInbox('mentions'); else if (k === 'u' && e.shiftKey) openInbox('unread');
     else if (/^[1-9]$/.test(k) && S.order[k - 1]) switchTo(S.order[k - 1]);
     else if (k === 'tab') nextChat(e.shiftKey ? -1 : 1);
     else return;
