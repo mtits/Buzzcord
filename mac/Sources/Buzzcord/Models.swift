@@ -119,6 +119,14 @@ struct VoiceServer {
     var endpoint: String, token: String, serverId: String, sessionId: String, channelId: String
 }
 
+// Things Discord does to the call we're in, outside of joinVoice.
+enum VoiceNews {
+    case moved(VoiceServer)     // to another server or channel; connect there
+    case forgotten              // the gateway session is new, so Discord dropped us; join again
+    case removed                // we're no longer in it
+    case stream(String, JObj)   // STREAM_CREATE, _SERVER_UPDATE and _DELETE: screen shares
+}
+
 struct Overwrite {
     var id: String
     var type: Int   // 0 role, 1 member

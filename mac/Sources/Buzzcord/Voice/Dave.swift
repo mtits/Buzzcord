@@ -100,6 +100,8 @@ final class DaveSession: @unchecked Sendable {
     }
 
     var established: Bool { locked { current != nil } }
+    // Others are in the call but we aren't in the encrypted group with them yet.
+    var waitingForKeys: Bool { locked { _protocolVersion > 0 && current == nil && memberIds.count > 1 } }
     var epoch: UInt64 { locked { current?.epoch ?? 0 } }
 
     // ---- gateway messages ----

@@ -155,7 +155,7 @@ final class VoiceCallTests: XCTestCase {
         let transport = SymmetricKey(data: keyBytes)
         let server = try FakeVoiceServer()
         defer { server.stop() }
-        let conn = VoiceConnection(endpoint: "ws://127.0.0.1:\(server.wsPort)", serverId: "999", userId: me, channelId: channel, sessionId: "sess", token: "tok")
+        let conn = VoiceConnection(endpoint: "ws://127.0.0.1:\(server.wsPort)", serverId: "999", userId: me, group: channel, sessionId: "sess", token: "tok")
         defer { conn.stop() }
         let ready = DispatchSemaphore(value: 0)
         let speaking = DispatchSemaphore(value: 0)
@@ -252,6 +252,8 @@ final class VoiceJoinTests: XCTestCase {
         s.inject("CALL_UPDATE", ["channel_id": "500", "ringing": [Any]()])
         try check(!s.isRingingMe("500") && rang.count == 1, "still ringing after the update")
 
+        var sent: [JObj] = []
+        s.gateway.forTest = { sent.append($0) }
         async let server = s.joinVoice(guildId: "900", channelId: "914", selfMute: false, selfDeaf: false)
         try await Task.sleep(nanoseconds: 50_000_000)
         s.inject("VOICE_STATE_UPDATE", ["user_id": "100", "channel_id": "914", "guild_id": "900", "session_id": "vs1"])
@@ -259,5 +261,6 @@ final class VoiceJoinTests: XCTestCase {
         let v = try await server
         try check(v.sessionId == "vs1" && v.token == "vt" && v.serverId == "900" && v.endpoint == "voice.example:443" && v.channelId == "914", "voice server: \(v)")
         try check(s.voiceMembers("914") == ["100"], "our voice state")
+        try check(sent.count == 1 && sent[0].long("op") == 4 && sent[0].obj("d")?.str("channel_id") == "914" && sent[0].obj("d")?.bool("self_video") == false, "join request: \(sent)")
     }
 }
