@@ -105,6 +105,7 @@ namespace Buzzcord
             Check("Voice: follows the call to another server", VoiceServerMoveTest);
             Check("Voice: rejoins when the main connection starts over", VoiceNewSessionTest);
             Check("Voice: outlasts an internet outage", VoiceOutageTest);
+            Check("Voice: calls again right after hanging up", VoiceRejoinTest);
             Check("Voice: stays out after being removed", VoiceKickedTest);
             Check("Voice: starts over when the encryption keys never come", VoiceNoKeysTest);
             Check("Video: end-to-end encryption of H.264", VideoEncryptionTest);

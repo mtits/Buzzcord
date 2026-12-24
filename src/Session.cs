@@ -516,22 +516,27 @@ namespace Buzzcord
             }
             // Still in this call as far as Discord knows (the voice connection dropped): asking to
             // join again changes nothing, so no new voice state or server comes. Leave first.
+            // The same when a join gets no answer, as can happen right after hanging up: leave, ask again.
             VoiceState stale;
-            if (Me != null && VoiceStates.TryGetValue(Me.Id, out stale) && stale.ChannelId == channelId)
+            for (int ask = 0; ; ask++)
             {
-                await SetVoice(guildId, null, false, false).ConfigureAwait(false);
-                await Task.Delay(700).ConfigureAwait(false);
+                if (ask > 0 || Me != null && VoiceStates.TryGetValue(Me.Id, out stale) && stale.ChannelId == channelId)
+                {
+                    await SetVoice(guildId, null, false, false).ConfigureAwait(false);
+                    await Task.Delay(700).ConfigureAwait(false);
+                    if (!wanted()) throw new OperationCanceledException();
+                }
+                pendingVoice = new TaskCompletionSource<VoiceServer>();
+                wantedVoiceChannel = channelId;
+                mySessionVoice = voiceToken = voiceEndpoint = null;
+                var wait = pendingVoice.Task;
+                await Gateway.Send(Json.O("op", 4L, "d", Json.O("guild_id", guildId, "channel_id", channelId,
+                    "self_mute", selfMute, "self_deaf", selfDeaf, "self_video", SelfVideo))).ConfigureAwait(false);
+                if (await Task.WhenAny(wait, Task.Delay(4000)).ConfigureAwait(false) == wait) return wait.Result;
                 if (!wanted()) throw new OperationCanceledException();
+                if (ask == 2) throw new TimeoutException("Discord didn't answer. The channel may be full");
+                Program.Log("call: no answer from Discord, asking again");
             }
-            pendingVoice = new TaskCompletionSource<VoiceServer>();
-            wantedVoiceChannel = channelId;
-            mySessionVoice = voiceToken = voiceEndpoint = null;
-            var wait = pendingVoice.Task;
-            await Gateway.Send(Json.O("op", 4L, "d", Json.O("guild_id", guildId, "channel_id", channelId,
-                "self_mute", selfMute, "self_deaf", selfDeaf, "self_video", SelfVideo))).ConfigureAwait(false);
-            if (await Task.WhenAny(wait, Task.Delay(10000)).ConfigureAwait(false) != wait)
-                throw new TimeoutException("Discord didn't answer. The channel may be full");
-            return wait.Result;
         }
 
         // The call is over here, whoever ended it.

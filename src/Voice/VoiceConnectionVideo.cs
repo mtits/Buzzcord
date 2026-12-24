@@ -322,6 +322,7 @@ namespace Buzzcord
                 var report = sender.Report(now);
                 if (report != null) SendRtcp(report);
             }
+            LogVideo(now);
             if (!wantVideo) return;
             byte[] feedback = null;
             lock (receivers)
@@ -341,7 +342,6 @@ namespace Buzzcord
                 }
             }
             if (feedback != null) SendRtcp(feedback);
-            LogVideo(now);
         }
 
         int sentPictures, heldBack, shownPictures, videoPackets, repaired;
