@@ -667,7 +667,7 @@ final class InputTextView: NSTextView {
     override func paste(_ sender: Any?) {
         let pb = NSPasteboard.general
         let items = (pb.pasteboardItems ?? []).map { $0.types.map(\.rawValue) }
-        switch PastePick.choose(items, text: pb.string(forType: .string), canMakeImage: { NSImage.canInit(with: pb) }) {
+        switch PastePick.choose(items, text: pb.string(forType: .string), imageSrc: PastePick.imageSrc(pb.string(forType: .html)), canMakeImage: { NSImage.canInit(with: pb) }) {
         case .files:
             if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
                 onFiles?(urls)
@@ -676,6 +676,14 @@ final class InputTextView: NSTextView {
         case .data(let want):
             let urls = PastePick.save(pb, want)
             if !urls.isEmpty { onFiles?(urls); return }
+        case .remote(let src, let want):
+            // The pasteboard's own copy is saved now: it may have changed by the time the original is here.
+            let local = PastePick.save(pb, want)
+            Task { [weak self] in
+                if let data = await PastePick.fetchOriginal(src), let url = PastePick.saveOriginal(data) { self?.onFiles?([url]) }
+                else if !local.isEmpty { self?.onFiles?(local) }
+            }
+            return
         case .imageFallback:
             if let url = PastePick.saveImageFallback(pb) { onFiles?([url]); return }
         case .text:
@@ -880,50 +888,6 @@ struct ChatView: View {
         } else if chat.showMembers {
             MemberPanel(account: chat.account, session: session, channel: c)
         }
-    }
-}
-
-// What a friend is playing or listening to, with art and elapsed time.
-struct ActivityCard: View {
-    let activity: JObj
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(Presence.describe(activity) ?? "").font(.system(size: ts(11), weight: .bold)).foregroundStyle(Theme.accent).lineLimit(2)
-            HStack(alignment: .top, spacing: 6) {
-                if let art = artUrl {
-                    RemoteImage(url: art, corner: 3).frame(width: 48, height: 48)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    if let d = activity.str("details") { Text(d).lineLimit(2) }
-                    if let s = activity.str("state") { Text(s).lineLimit(2) }
-                    if let start = activity.obj("timestamps")?.long("start"), start > 0 {
-                        TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                            Text(ActivityCard.elapsed(from: start, now: ctx.date)).foregroundStyle(Theme.sub)
-                        }
-                    }
-                }
-                .font(.system(size: ts(11)))
-            }
-        }
-        .padding(8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.window)
-        .overlay(RoundedRectangle(cornerRadius: 3).stroke(Theme.accentLight))
-    }
-
-    private var artUrl: String? {
-        guard let img = activity.obj("assets")?.str("large_image") else { return nil }
-        if img.hasPrefix("spotify:") { return "https://i.scdn.co/image/" + img.dropFirst(8) }
-        if img.hasPrefix("mp:") { return "https://media.discordapp.net/" + img.dropFirst(3) }
-        if let app = activity.str("application_id") { return "https://cdn.discordapp.com/app-assets/\(app)/\(img).png?size=128" }
-        return nil
-    }
-
-    static func elapsed(from start: Int64, now: Date) -> String {
-        let secs = max(0, Int(now.timeIntervalSince1970) - Int(start / 1000))
-        let h = secs / 3600, m = (secs % 3600) / 60, s = secs % 60
-        return (h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)) + " elapsed"
     }
 }
 
