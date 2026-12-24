@@ -171,7 +171,7 @@ final class VoiceCallTests: XCTestCase {
         try check(identify.str("server_id") == "999" && identify.str("user_id") == "1001" && identify.long("max_dave_protocol_version") == 1, "identify: \(Json.string(identify))")
         server.sendJson(8, ["heartbeat_interval": 30000])
         try check(identify.bool("video") && identify.objs("streams").first?.str("rid") == "100", "video not offered: \(Json.string(identify))")
-        server.sendJson(2, ["ssrc": 777, "streams": [["type": "video", "rid": "100", "quality": 100, "ssrc": 778, "rtx_ssrc": 779] as JObj], "ip": "127.0.0.1", "port": server.udpPort, "modes": [VoiceConnection.mode]])
+        server.sendJson(2, ["ssrc": 777, "streams": [["type": "video", "rid": "100", "quality": 100, "active": false, "ssrc": 778, "rtx_ssrc": 779] as JObj], "ip": "127.0.0.1", "port": server.udpPort, "modes": [VoiceConnection.mode]])
         let select = try server.expect(1)
         let data = select.obj("data") ?? JObj()
         try check(select.str("protocol") == "udp" && data.str("address") == "127.0.0.1" && Int(data.long("port")) == server.clientPort

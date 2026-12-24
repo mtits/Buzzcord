@@ -249,7 +249,7 @@ final class FakeVoice: @unchecked Sendable {
                 if state.refuseVideo { close(c, 4012); return me }
             }
             text(c, 8, ["heartbeat_interval": state.heartbeatMs])
-            let stream: JObj = ["type": "video", "rid": "100", "quality": 100, "ssrc": Int(new.ssrc) + 1, "rtx_ssrc": Int(new.ssrc) + 2]
+            let stream: JObj = ["type": "video", "rid": "100", "quality": 100, "active": false, "ssrc": Int(new.ssrc) + 1, "rtx_ssrc": Int(new.ssrc) + 2]
             text(c, 2, ["ssrc": Int(new.ssrc), "streams": offers ? [stream] : JNull, "ip": "127.0.0.1", "port": Int(udp?.port?.rawValue ?? 0), "modes": [VoiceConnection.mode]] as JObj)
         case 1:
             text(c, 4, ["mode": VoiceConnection.mode, "secret_key": Array(0..<32), "dave_protocol_version": state.dave] as JObj)
