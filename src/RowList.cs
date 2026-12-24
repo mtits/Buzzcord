@@ -69,7 +69,7 @@ namespace Buzzcord
 
         void UpdateBar()
         {
-            int view = ClientSize.Height;
+            int view = Math.Max(0, ClientSize.Height);   // below zero when squeezed smaller than its border
             bool need = total > view;
             bar.Visible = need;
             if (!need) { offset = target = 0; return; }
