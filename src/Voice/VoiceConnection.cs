@@ -18,6 +18,8 @@ namespace Buzzcord
         public const string Mode = "aead_aes256_gcm_rtpsize";
         const byte PayloadType = 0x78;   // Opus
 
+        public static TimeSpan KeyPatience = TimeSpan.FromSeconds(20);
+
         readonly string url, serverId, sessionId, token;
         readonly ulong userId;
         public readonly DaveSession Dave;
@@ -34,11 +36,13 @@ namespace Buzzcord
         ushort rtpSeq;
         long lastSeq = -1;
         bool resumable;
-        volatile bool stopped;
+        volatile bool stopped, online;
+        int finished;
+        long lastAck;
 
         public event Action<string> StateChanged;           // human-readable
         public event Action Ready;                         // audio can flow
-        public event Action<int> Closed;                   // voice gateway close code; no more reconnects
+        public event Action<int> Closed;                   // over for good (voice gateway close code, 0 for the network, -1 for silence): a new session is needed
         public event Action<ulong, ushort, byte[]> OpusReceived;   // user, RTP sequence, Opus frame (UDP thread)
         public event Action<ulong, bool> Speaking;         // user, speaking
         public event Action<ulong> UserJoined, UserLeft;
@@ -46,6 +50,7 @@ namespace Buzzcord
 
         public uint Ssrc { get { return ssrc; } }
         public bool IsReady { get { return transport != null; } }
+        public bool Online { get { return online; } }      // the voice gateway is answering right now
 
         public VoiceConnection(string endpoint, string serverId, ulong userId, ulong channelId, string sessionId, string token)
         {
@@ -75,10 +80,15 @@ namespace Buzzcord
 
         public void Dispose() { Stop(); }
 
-        // Codes after which reconnecting can't help.
-        static bool Fatal(int code)
+        // After a network drop or a crashed voice server the session usually still exists. Any
+        // other close code means it's gone, and VoiceCall asks Discord for a new one.
+        static bool CanResume(int code) { return code < 4000 || code == 4013 || code == 4015; }
+
+        void Finish(int code)
         {
-            return code == 4004 || code == 4006 || code == 4011 || code == 4012 || code == 4014 || code == 4016 || code == 4021 || code == 4022;
+            if (stopped || Interlocked.Exchange(ref finished, 1) != 0) return;
+            Stop();
+            if (Closed != null) Closed(code);
         }
 
         async Task RunLoop()
@@ -87,10 +97,11 @@ namespace Buzzcord
             while (!stopped)
             {
                 int code = 0;
+                online = false;
                 try
                 {
                     Raise(resumable ? "Reconnecting..." : "Connecting...");
-                    cts = new CancellationTokenSource();
+                    cts = new CancellationTokenSource(15000);   // lifted once the session is up
                     ws = new ClientWebSocket();
                     ws.Options.SetRequestHeader("Origin", "https://discord.com");
                     ws.Options.KeepAliveInterval = TimeSpan.Zero;
@@ -100,7 +111,6 @@ namespace Buzzcord
                     else await Send(0, Json.O("server_id", serverId, "user_id", userId.ToString(), "session_id", sessionId, "token", token,
                         "max_dave_protocol_version", (long)DaveSession.MaxProtocolVersion)).ConfigureAwait(false);
                     code = await ReceiveLoop().ConfigureAwait(false);
-                    attempts = 0;
                 }
                 catch (Exception ex)
                 {
@@ -114,15 +124,11 @@ namespace Buzzcord
                 }
                 if (stopped) break;
                 Trace("voice server closed the connection (code " + code + ")");
-                if (Fatal(code) || ++attempts > 3 || transport == null)
-                {
-                    Raise("Disconnected");
-                    if (Closed != null) Closed(code);
-                    Stop();
-                    return;
-                }
+                if (online) attempts = 0;
+                online = false;
+                if (transport == null || !CanResume(code) || ++attempts > 3) { Finish(code); return; }
                 resumable = true;
-                await Task.Delay(1000 * attempts).ConfigureAwait(false);
+                await Task.Delay(500 * attempts).ConfigureAwait(false);
             }
         }
 
@@ -175,6 +181,40 @@ namespace Buzzcord
             sentFrames = sentEncrypted = receivedPackets = played = unknownSsrc = transportFailed = daveFailed = 0;
         }
 
+        // Connected but silent is as bad as disconnected, and nothing closes the connection for
+        // us then. Each of these means people can't hear each other; a new session fixes it.
+        DateTime? noKeysSince, unreadableSince;
+        DateTime lastEcho = DateTime.UtcNow;
+        int unreadable, echoes;
+
+        void CheckHealth()
+        {
+            var now = DateTime.UtcNow;
+            string wrong = null;
+            if (!Dave.WaitingForKeys) noKeysSince = null;
+            else if (noKeysSince == null) noKeysSince = now;
+            else if (now - noKeysSince > KeyPatience) wrong = "the end-to-end keys never came";
+            if (unreadable > 250 && now - unreadableSince > TimeSpan.FromSeconds(10)) wrong = "nothing people say can be decrypted";
+            // The server echoes our keepalives (every 5 s). Judged only once it has.
+            if (echoes > 1 && now - lastEcho > TimeSpan.FromSeconds(25)) wrong = "the audio route is dead";
+            if (wrong == null) return;
+            Trace(wrong + "; starting over");
+            Finish(-1);
+        }
+
+        void Readable(bool ok)
+        {
+            if (ok) { unreadable = 0; unreadableSince = null; }
+            else if (unreadable++ == 0) unreadableSince = DateTime.UtcNow;
+        }
+
+        void Up()
+        {
+            online = true;
+            cts.CancelAfter(Timeout.Infinite);
+            Raise("Connected");
+        }
+
         // Binary DAVE messages: sequence number, opcode, payload.
         void HandleBinary(byte[] data)
         {
@@ -222,13 +262,14 @@ namespace Buzzcord
                     transport = new AesGcm(bytes);
                     Dave.Start((int)d.Long("dave_protocol_version"));
                     new Thread(ReceiveUdp) { IsBackground = true, Name = "Buzzcord voice UDP" }.Start();
-                    Raise("Connected");
+                    Up();
                     if (Ready != null) Ready();
                     break;
                 case 9:   // resumed
-                    Raise("Connected");
+                    Up();
                     break;
                 case 6:   // heartbeat ack
+                    Interlocked.Exchange(ref lastAck, PresenceManager.NowMs());
                     if (d != null && d.Has("t") && Ping != null) Ping((int)(PresenceManager.NowMs() - d.Long("t")));
                     break;
                 case 5:   // someone's speaking state, which also tells us their SSRC
@@ -270,13 +311,22 @@ namespace Buzzcord
 
         void StartHeartbeat(int interval)
         {
-            var token = cts.Token;
+            var source = cts;
+            var token = source.Token;
+            interval = Math.Min(interval, 5000);   // like Discord's web client, so a dead connection shows quickly
+            Interlocked.Exchange(ref lastAck, PresenceManager.NowMs());
             Task.Run(async () =>
             {
                 try
                 {
                     while (!token.IsCancellationRequested)
                     {
+                        if (PresenceManager.NowMs() - Interlocked.Read(ref lastAck) > interval * 5 / 2)
+                        {
+                            Trace("the voice server stopped answering");
+                            source.Cancel();
+                            return;
+                        }
                         await Send(3, Json.O("t", PresenceManager.NowMs(), "seq_ack", lastSeq)).ConfigureAwait(false);
                         await Task.Delay(interval, token).ConfigureAwait(false);
                     }
@@ -353,6 +403,7 @@ namespace Buzzcord
             {
                 byte[] packet;
                 LogStats();
+                CheckHealth();
                 try
                 {
                     var from = new IPEndPoint(IPAddress.Any, 0);
@@ -376,11 +427,12 @@ namespace Buzzcord
         {
             ushort seq;
             uint packetSsrc;
-            if (packet.Length <= 8 || packet[1] >= 200 && packet[1] <= 204) return;   // keepalive echoes and RTCP
+            if (packet.Length <= 8) { echoes++; lastEcho = DateTime.UtcNow; return; }   // our keepalives come back
+            if (packet[1] >= 200 && packet[1] <= 206) return;   // RTCP
             if ((packet[1] & 0x7F) != PayloadType) return;   // WebRTC clients also send video/RTX keepalives and padding probes
             receivedPackets++;
             var payload = OpenRtp(transport, packet, out seq, out packetSsrc);
-            if (payload == null) { transportFailed++; return; }
+            if (payload == null) { transportFailed++; Readable(false); return; }
             ulong uid;
             bool known;
             lock (ssrcUsers) known = ssrcUsers.TryGetValue(packetSsrc, out uid);
@@ -391,7 +443,8 @@ namespace Buzzcord
                 return;
             }
             var frame = Dave.Decrypt(uid, payload);
-            if (frame == null) { daveFailed++; return; }
+            if (frame == null) { daveFailed++; Readable(false); return; }
+            Readable(true);
             played++;
             if (OpusReceived != null) OpusReceived(uid, seq, frame);
         }

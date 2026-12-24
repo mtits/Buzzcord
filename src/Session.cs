@@ -453,6 +453,11 @@ namespace Buzzcord
         // Who is in which voice channel or call (user id -> state), for this account's servers and calls.
         public readonly Dictionary<string, VoiceState> VoiceStates = new Dictionary<string, VoiceState>();
         public event Action<string> VoiceStateChanged;           // channel id (the one joined or left)
+        // Things Discord does to the call we're in, outside of JoinVoice:
+        public event Action<VoiceServer> VoiceServerChanged;     // it moved to another server or channel; connect there
+        public event Action VoiceForgotten;                      // the gateway session is new, so Discord dropped us; join again
+        public event Action VoiceRemoved;                        // we're no longer in it
+        public bool SelfVideo;                                   // our camera is on, as others see it
         string mySessionVoice, voiceToken, voiceEndpoint, voiceServerId, wantedVoiceChannel;
         TaskCompletionSource<VoiceServer> pendingVoice;
 
@@ -464,10 +469,17 @@ namespace Buzzcord
             VoiceState old;
             VoiceStates.TryGetValue(uid, out old);
             if (s.ChannelId == null) VoiceStates.Remove(uid); else VoiceStates[uid] = s;
-            if (Me != null && uid == Me.Id && s.ChannelId != null && s.ChannelId == wantedVoiceChannel)
+            if (Me != null && uid == Me.Id && wantedVoiceChannel != null)
             {
-                mySessionVoice = s.SessionId;
-                CompleteVoice();
+                if (pendingVoice != null)
+                {
+                    if (s.ChannelId == wantedVoiceChannel) { mySessionVoice = s.SessionId; CompleteVoice(); }
+                }
+                else if (s.SessionId == mySessionVoice && s.ChannelId != wantedVoiceChannel)
+                {
+                    if (s.ChannelId != null) wantedVoiceChannel = s.ChannelId;   // a moderator moved us; the new server comes next
+                    else if (VoiceRemoved != null) VoiceRemoved();
+                }
             }
             if (VoiceStateChanged != null)
             {
@@ -483,10 +495,24 @@ namespace Buzzcord
             return list;
         }
 
+        // Discord still has this connection of ours in that channel (not another device's).
+        public bool InVoice(string channelId)
+        {
+            VoiceState s;
+            return Me != null && VoiceStates.TryGetValue(Me.Id, out s) && s.ChannelId == channelId && s.SessionId == mySessionVoice;
+        }
+
         // Asks the main gateway to put us in a voice channel (or a DM/group call when guildId is
         // null); completes with the voice server to connect to.
-        public async Task<VoiceServer> JoinVoice(string guildId, string channelId, bool selfMute, bool selfDeaf)
+        public async Task<VoiceServer> JoinVoice(string guildId, string channelId, bool selfMute, bool selfDeaf, Func<bool> wanted)
         {
+            // While the main connection is down nothing we send arrives, so wait for it.
+            for (int i = 0; !Gateway.Connected; i++)
+            {
+                if (i == 120) throw new TimeoutException("Discord isn't connected right now");
+                await Task.Delay(250).ConfigureAwait(false);
+                if (!wanted()) throw new OperationCanceledException();
+            }
             // Still in this call as far as Discord knows (the voice connection dropped): asking to
             // join again changes nothing, so no new voice state or server comes. Leave first.
             VoiceState stale;
@@ -494,24 +520,28 @@ namespace Buzzcord
             {
                 await SetVoice(guildId, null, false, false).ConfigureAwait(false);
                 await Task.Delay(700).ConfigureAwait(false);
+                if (!wanted()) throw new OperationCanceledException();
             }
             pendingVoice = new TaskCompletionSource<VoiceServer>();
             wantedVoiceChannel = channelId;
             mySessionVoice = voiceToken = voiceEndpoint = null;
             var wait = pendingVoice.Task;
             await Gateway.Send(Json.O("op", 4L, "d", Json.O("guild_id", guildId, "channel_id", channelId,
-                "self_mute", selfMute, "self_deaf", selfDeaf, "self_video", false))).ConfigureAwait(false);
+                "self_mute", selfMute, "self_deaf", selfDeaf, "self_video", SelfVideo))).ConfigureAwait(false);
             if (await Task.WhenAny(wait, Task.Delay(10000)).ConfigureAwait(false) != wait)
-                throw new TimeoutException("Discord didn't answer the voice join");
+                throw new TimeoutException("Discord didn't answer. The channel may be full");
             return wait.Result;
         }
+
+        // The call is over here, whoever ended it.
+        public void VoiceOver() { wantedVoiceChannel = null; pendingVoice = null; }
 
         // Mute/deafen as others see it, or leave (channelId null).
         public Task SetVoice(string guildId, string channelId, bool selfMute, bool selfDeaf)
         {
             if (channelId == null) wantedVoiceChannel = null;
             return Gateway.Send(Json.O("op", 4L, "d", Json.O("guild_id", guildId, "channel_id", channelId,
-                "self_mute", selfMute, "self_deaf", selfDeaf, "self_video", false)));
+                "self_mute", selfMute, "self_deaf", selfDeaf, "self_video", channelId != null && SelfVideo)));
         }
 
         // ---- DM and group calls ----
@@ -562,10 +592,12 @@ namespace Buzzcord
 
         void CompleteVoice()
         {
+            if (wantedVoiceChannel == null || mySessionVoice == null || voiceToken == null || voiceEndpoint == null) return;
+            var server = new VoiceServer { Endpoint = voiceEndpoint, Token = voiceToken, ServerId = voiceServerId ?? wantedVoiceChannel, SessionId = mySessionVoice, ChannelId = wantedVoiceChannel };
             var tcs = pendingVoice;
-            if (tcs == null || mySessionVoice == null || voiceToken == null || voiceEndpoint == null) return;
             pendingVoice = null;
-            tcs.TrySetResult(new VoiceServer { Endpoint = voiceEndpoint, Token = voiceToken, ServerId = voiceServerId ?? wantedVoiceChannel, SessionId = mySessionVoice, ChannelId = wantedVoiceChannel });
+            if (tcs != null) tcs.TrySetResult(server);
+            else if (VoiceServerChanged != null) VoiceServerChanged(server);
         }
 
         // ---- friends ----
@@ -677,7 +709,12 @@ namespace Buzzcord
             if (d == null) return;
             switch (t)
             {
-                case "READY": OnReady(d); ResubscribeMembers(); break;
+                case "READY":
+                    mySessionVoice = null;
+                    OnReady(d);
+                    ResubscribeMembers();
+                    if (wantedVoiceChannel != null && VoiceForgotten != null) VoiceForgotten();
+                    break;
                 case "GUILD_MEMBER_LIST_UPDATE": OnMemberListUpdate(d); break;
                 case "RESUMED": if (memberSubs.Count > 0) ResubscribeMembers(); break;
                 case "READY_SUPPLEMENTAL": OnSupplemental(d); break;

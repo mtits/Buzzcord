@@ -66,7 +66,7 @@ namespace Buzzcord
     public sealed class VoiceCall
     {
         public readonly Session Session;
-        public readonly Channel Channel;
+        public Channel Channel { get; private set; }
         public string GuildId { get { return Channel.GuildId; } }
         public string ChannelId { get { return Channel.Id; } }
         public string State = "Connecting...", Error;
@@ -136,26 +136,31 @@ namespace Buzzcord
 
         void Post(Action a)
         {
-            if (ui == null) a();
+            if (ui == null) lock (this) a();   // the self-test
             else ui.Post(_ => a(), null);
         }
 
         void Raise() { if (Changed != null) Changed(); }
 
+        // ---- staying connected ----
+        // A call lasts until the user leaves, Discord removes us, or five minutes pass without a
+        // connection. Whatever else happens, the answer is the same: ask Discord for a new voice
+        // session and connect to it. `line` counts sessions, so news about an old one is ignored.
+
+        static readonly TimeSpan GiveUp = TimeSpan.FromMinutes(5), Settled = TimeSpan.FromSeconds(30);
+        int line, tries, repairs;
+        DateTime lostAt, readyAt;
+        VoiceServer server;
+
         internal async Task Connect()
         {
+            Program.Log("call: joining " + (Channel.IsPrivate ? "a private call" : "a voice channel"));
+            Session.VoiceServerChanged += Moved;
+            Session.VoiceForgotten += Forgotten;
+            Session.VoiceRemoved += Removed;
             try
             {
                 bool startCall = Channel.IsPrivate && Session.VoiceMembers(ChannelId).Count == 0;
-                var server = await Session.JoinVoice(GuildId, ChannelId, Muted, Deafened).ConfigureAwait(true);
-                if (ended) { var left = Session.SetVoice(GuildId, null, false, false).ContinueWith(t => { var ignored = t.Exception; }); return; }
-                if (startCall)
-                {
-                    try { await Session.RingCall(ChannelId).ConfigureAwait(true); }
-                    catch (Exception ex) { Program.Log("ring: " + ex.Message); }
-                }
-                ulong me = ulong.Parse(Session.Me.Id), channel = ulong.Parse(ChannelId);
-                conn = new VoiceConnection(server.Endpoint, server.ServerId, me, channel, server.SessionId, server.Token);
                 audio = new AudioEngine { Muted = Muted, Deafened = Deafened };
                 VoiceManager.Apply(audio);
                 foreach (var uid in Session.VoiceMembers(ChannelId))
@@ -163,34 +168,132 @@ namespace Buzzcord
                     ulong u;
                     if (ulong.TryParse(uid, out u)) audio.SetVolume(u, Settings.GetInt("VoiceVolume." + uid, 100) / 100f);
                 }
-                audio.FrameReady += f => conn.SendOpus(f);
-                audio.TransmittingChanged += t => { conn.SetSpeaking(t); Post(() => { MeTalking = t; Raise(); }); };
-                conn.OpusReceived += (u, seq, f) => audio.Receive(u, seq, f);
-                conn.Ready += () => Post(() =>
+                audio.FrameReady += f => { var c = conn; if (c != null) c.SendOpus(f); };
+                audio.TransmittingChanged += t => { var c = conn; if (c != null) c.SetSpeaking(t); Post(() => { MeTalking = t; Raise(); }); };
+                audio.DevicesChanged += problem => Post(() => { if (ended) return; Error = problem; Raise(); });
+                int mine = ++line;
+                var found = await Session.JoinVoice(GuildId, ChannelId, Muted, Deafened, () => !ended && mine == line).ConfigureAwait(true);
+                if (ended || mine != line) return;
+                Open(found);
+                if (startCall)
                 {
-                    if (ended) return;
-                    State = "Voice connected";
-                    if (VoiceManager.OpenDevices)
-                    {
-                        try { audio.Start(AudioEngine.DeviceIndex(true, VoiceManager.InputDevice), AudioEngine.DeviceIndex(false, VoiceManager.OutputDevice)); }
-                        catch (Exception ex) { Error = ex.Message; Program.Log("audio: " + ex.Message); }
-                    }
-                    Sounds.Joined();
-                    Raise();
-                });
-                conn.StateChanged += st => Post(() => { if (!ended && st != "Connected") { State = st; Raise(); } });
-                conn.Closed += code => Post(() => End(code == 4014 ? "Disconnected (removed from the call)" : "Disconnected"));
-                conn.Ping += ms => Post(() => { PingMs = ms; Raise(); });
-                conn.Speaking += (u, on) => { lock (speaking) { if (on) speaking.Add(u); else speaking.Remove(u); } Post(Raise); };
-                conn.UserLeft += u => { audio.RemoveUser(u); lock (speaking) speaking.Remove(u); Post(Raise); };
-                conn.Dave.StateChanged += () => Post(Raise);
-                conn.Start();
+                    try { await Session.RingCall(ChannelId).ConfigureAwait(true); }
+                    catch (Exception ex) { Program.Log("ring: " + ex.Message); }
+                }
             }
             catch (Exception ex)
             {
-                Program.Log("voice join: " + ex.Message);
+                if (ended) return;
+                var leave = Session.SetVoice(GuildId, null, false, false).ContinueWith(t => { var ignored = t.Exception; });
                 End("Couldn't join: " + ex.Message);
             }
+        }
+
+        // Connects to a voice server, instead of the one we had if any.
+        void Open(VoiceServer to)
+        {
+            int mine = ++line;
+            if (conn != null) conn.Stop();
+            lock (speaking) speaking.Clear();
+            server = to;
+            var c = new VoiceConnection(to.Endpoint, to.ServerId, ulong.Parse(Session.Me.Id), ulong.Parse(ChannelId), to.SessionId, to.Token);
+            Action<Action> now = a => Post(() => { if (!ended && mine == line) a(); });
+            c.OpusReceived += (u, seq, f) => audio.Receive(u, seq, f);
+            c.Ready += () => now(() =>
+            {
+                bool first = readyAt == DateTime.MinValue;
+                readyAt = DateTime.UtcNow;
+                Program.Log(first ? "call: connected" : "call: connected again");
+                if (MeTalking) c.SetSpeaking(true);
+                if (!first) return;
+                if (VoiceManager.OpenDevices) audio.Start(VoiceManager.InputDevice, VoiceManager.OutputDevice);
+                Sounds.Joined();
+            });
+            c.StateChanged += st => now(() => { State = st == "Connected" ? "Voice connected" : readyAt == DateTime.MinValue ? st : "Reconnecting..."; Raise(); });
+            c.Closed += code => now(() => Lost(code));
+            c.Ping += ms => now(() => { PingMs = ms; Raise(); });
+            c.Speaking += (u, on) => { lock (speaking) { if (on) speaking.Add(u); else speaking.Remove(u); } now(Raise); };
+            c.UserLeft += u => { audio.RemoveUser(u); lock (speaking) speaking.Remove(u); now(Raise); };
+            c.Dave.StateChanged += () => now(Raise);
+            conn = c;
+            c.Start();
+        }
+
+        async void Lost(int code)
+        {
+            Program.Log("call: lost the voice session (code " + code + ")");
+            int mine = line;
+            State = "Reconnecting...";
+            Raise();
+            if (code == 4014 || code == 4022)
+            {
+                // Removed, moved, or the call is over. The main gateway says which, a moment before or after.
+                await Task.Delay(2000).ConfigureAwait(true);
+                if (ended || mine != line) return;
+                if (Session.Gateway.Connected && !Session.InVoice(ChannelId)) { End(code == 4014 ? "Disconnected (removed from the call)" : "The call ended"); return; }
+            }
+            // Connected but silent: worth starting over, but not forever if someone else's app is at fault.
+            if (code == -1 && ++repairs > 5) { End("Disconnected (the call's audio couldn't be repaired)"); return; }
+            Redial();
+        }
+
+        async void Redial()
+        {
+            int mine = ++line;
+            if (conn != null) conn.Stop();
+            conn = null;
+            State = "Reconnecting...";
+            Raise();
+            if (tries == 0 || readyAt > lostAt && DateTime.UtcNow - readyAt > Settled) { tries = 0; lostAt = DateTime.UtcNow; }
+            while (true)
+            {
+                await Task.Delay(Math.Min(15000, 500 << Math.Min(tries++, 5))).ConfigureAwait(true);
+                if (ended || mine != line) return;
+                if (DateTime.UtcNow - lostAt > GiveUp)
+                {
+                    var leave = Session.SetVoice(GuildId, null, false, false).ContinueWith(t => { var ignored = t.Exception; });
+                    End("Disconnected (no connection for five minutes)");
+                    return;
+                }
+                try
+                {
+                    Program.Log("call: joining again, try " + tries);
+                    var found = await Session.JoinVoice(GuildId, ChannelId, Muted, Deafened, () => !ended && mine == line).ConfigureAwait(true);
+                    if (!ended && mine == line) Open(found);
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    if (ended || mine != line) return;
+                    Program.Log("call: " + ex.Message);
+                }
+            }
+        }
+
+        void Moved(VoiceServer to)
+        {
+            if (ended || server != null && to.Token == server.Token && to.Endpoint == server.Endpoint && to.ChannelId == ChannelId) return;
+            Program.Log("call: Discord moved it to another " + (to.ChannelId == ChannelId ? "server" : "channel"));
+            Channel = Session.FindChannel(to.ChannelId) ?? Channel;
+            State = "Reconnecting...";
+            Open(to);
+            Raise();
+        }
+
+        void Forgotten()
+        {
+            if (ended) return;
+            Program.Log("call: the main connection started over");
+            Redial();
+        }
+
+        async void Removed()
+        {
+            // While our own connection is down this only says Discord noticed; Redial takes care of it.
+            if (ended || conn == null || !conn.Online) return;
+            int mine = line;
+            await Task.Delay(2000).ConfigureAwait(true);
+            if (!ended && mine == line && !Session.InVoice(ChannelId)) End("Disconnected (removed from the call)");
         }
 
         public void SetMuted(bool muted)
@@ -211,7 +314,7 @@ namespace Buzzcord
         void Update()
         {
             if (audio != null) { audio.Muted = Muted; audio.Deafened = Deafened; }
-            if (!ended) Session.SetVoice(GuildId, ChannelId, Muted, Deafened).ContinueWith(t => { var ignored = t.Exception; });
+            if (!ended && conn != null) Session.SetVoice(GuildId, ChannelId, Muted, Deafened).ContinueWith(t => { var ignored = t.Exception; });
             Raise();
         }
 
@@ -228,12 +331,7 @@ namespace Buzzcord
         {
             if (audio == null) return;
             VoiceManager.Apply(audio);
-            if (VoiceManager.OpenDevices && Connected)
-            {
-                audio.Dispose();
-                try { audio.Start(AudioEngine.DeviceIndex(true, VoiceManager.InputDevice), AudioEngine.DeviceIndex(false, VoiceManager.OutputDevice)); }
-                catch (Exception ex) { Error = ex.Message; }
-            }
+            if (VoiceManager.OpenDevices && Connected) audio.Start(VoiceManager.InputDevice, VoiceManager.OutputDevice);
             Raise();
         }
 
@@ -249,6 +347,11 @@ namespace Buzzcord
             if (ended) return;
             ended = true;
             State = why;
+            Program.Log("call: " + why);
+            Session.VoiceServerChanged -= Moved;
+            Session.VoiceForgotten -= Forgotten;
+            Session.VoiceRemoved -= Removed;
+            Session.VoiceOver();
             if (conn != null) conn.Stop();
             if (audio != null) audio.Dispose();
             if (why != null && why.StartsWith("Couldn't")) Error = why;

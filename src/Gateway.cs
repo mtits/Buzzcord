@@ -36,7 +36,9 @@ namespace Buzzcord
             this.presenceSource = presenceSource;
         }
 
-        public bool Connected { get; private set; }
+        bool connected;
+        public bool Connected { get { return connected || ForTest != null; } private set { connected = value; } }
+        internal Action<JObj> ForTest;                 // the self-test's Discord: gets what would be sent
 
         public void Start()
         {
@@ -217,6 +219,7 @@ namespace Buzzcord
 
         public async Task Send(JObj payload)
         {
+            if (ForTest != null) { ForTest(payload); return; }
             var socket = ws;
             if (socket == null || socket.State != WebSocketState.Open) return;
             var bytes = Encoding.UTF8.GetBytes(Json.Write(payload));

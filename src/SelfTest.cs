@@ -99,6 +99,14 @@ namespace Buzzcord
             Check("Voice: call against a fake voice server", VoiceCallTest);
             Check("Voice: call events and ringing", CallEventsTest);
             Check("Voice: joining and leaving through the call manager", VoiceManagerTest);
+            Check("Voice: survives six connection drops", VoiceManyDropsTest);
+            Check("Voice: notices a server that stopped answering", VoiceFrozenTest);
+            Check("Voice: starts a new session when the old one is refused", VoiceSessionLostTest);
+            Check("Voice: follows the call to another server", VoiceServerMoveTest);
+            Check("Voice: rejoins when the main connection starts over", VoiceNewSessionTest);
+            Check("Voice: outlasts an internet outage", VoiceOutageTest);
+            Check("Voice: stays out after being removed", VoiceKickedTest);
+            Check("Voice: starts over when the encryption keys never come", VoiceNoKeysTest);
             if (live)
             {
                 Check("Gateway rejects a fake token with 4004", GatewayTest);

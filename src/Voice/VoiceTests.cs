@@ -275,6 +275,7 @@ namespace Buzzcord
         {
             VoiceManager.OpenDevices = false;
             var s = FakeSession();
+            s.Gateway.ForTest = p => { };
             var lounge = s.Guilds["900"].Channels["914"];
             using (var server = new FakeVoiceServer())
             {

@@ -99,6 +99,8 @@ namespace Buzzcord
         }
 
         public bool Established { get { lock (sync) return current != null; } }
+        // Others are in the call but we aren't in the encrypted group with them yet.
+        public bool WaitingForKeys { get { lock (sync) return ProtocolVersion > 0 && current == null && Members.Count > 1; } }
         public ulong Epoch { get { lock (sync) return current != null ? current.Epoch : 0; } }
 
         // ---- gateway messages ----
