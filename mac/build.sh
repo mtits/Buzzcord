@@ -10,7 +10,7 @@
 # Privacy & Security > Open Anyway): an Apple Development signature doesn't open on other Macs.
 set -e
 cd "${0:A:h}"
-VERSION=1.8.0
+VERSION=2.1.0
 
 # The build's own exit code decides, and the binary is taken from wherever this toolchain puts
 # it (older ones: .build/apple/Products/Release; Swift 6.4: .build/out/Products/Release). A fixed

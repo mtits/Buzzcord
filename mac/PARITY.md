@@ -1,8 +1,8 @@
 # Mac and Windows: what each has
 
 For comparing the Mac port (`mac/`, Swift) with the Windows version (`src/`, C#). The Mac port
-was written from a copy of `src/` dated 2026-11-02, so anything added on Windows after that is
-missing here. Fill in the "Windows since 2026-11-02" list and the Mac side gets ported.
+was written from a copy of `src/` dated 2026-11-02, and anything added on Windows after that is
+listed here once it is ported. As of Mac 2.1.0 it has everything in Windows 2.0.0.
 
 ## Ported from Windows (should match)
 
@@ -14,7 +14,7 @@ missing here. Fill in the "Windows since 2026-11-02" list and the Mac side gets 
 - Voice calls with DAVE (MLS checked against the IETF vectors in `testdata/mls`), voice activity and push-to-talk, per-user volume, ringing window.
 - Profiles with the game Board (Favorite, Rotation, Games I Like, Want to Play), game picker.
 - Rich presence over `discord-ipc-N` (Mac: a Unix socket in `$TMPDIR`), game detection, per-account sharing. Windows shares by default (Status > Share my game activity, per account; Options > Detect running games); the Mac starts with Options > Show What I'm Playing off.
-- Full-size profile pictures and banners (Windows auto-saves them to Profile pictures; Mac opens a viewer with Download instead).
+- Full-size profile pictures and banners, saved when a profile opens (Options > Save Full-size Profile Pictures, on; setting `AutoSaveAvatars`). The Mac also has a viewer with Download. Mac: `SavedPictures` in `Saving.swift`.
 - Tray icon (Mac: menu bar icon: double-click shows every buddy list, click for a menu).
 - Help menu: Rich Presence Status, Open Log Folder, Donate (PayPal), About.
 - Mic and speaker picker for calls.
@@ -25,12 +25,15 @@ missing here. Fill in the "Windows since 2026-11-02" list and the Mac side gets 
 - **Reply from a message alert**, and **Mark as Read**; in a server channel the reply references the alerted message, in DMs and groups it's a plain message; a failed reply shows an alert with the text you typed. Mac: the notification banner (`Support.swift` Notifier, `AccountController.replyFromBanner`). Windows: tray balloons can't hold a text box or buttons, so message alerts (DMs, mentions, followed channels) use a small pop-up by the clock with a reply box, Reply, Mark as Read and Open (`QuickReplyForm.cs`, `Session.ReplyTargetFor`). Other alerts keep the balloon, and so do message alerts while a game runs.
 - **Global shortcut** that brings every buddy list forward from any app, changeable or off. Mac: Option+Command+B (`Shortcut.swift`). Windows: Ctrl+Alt+B, Options > Buddy list shortcut, RegisterHotKey; if another app has the combination, a tray balloon says so (`GlobalHotkey.cs`).
 - **Unread Messages window** with message previews, Open, Mark as Read and Mark All as Read; it lists exactly what the unread count counts. Mac: Shift+Command+U or the menu bar icon (`Unread.swift`). Windows: Ctrl+Shift+U (Messenger menu) or the tray menu (`UnreadForm.cs`, `Session.UnreadEntries`, which the tray and taskbar numbers now add up).
-- **Finding the red dot (Windows 1.9.0; candidate for the Mac):** a red "N unread" link at the bottom right of the buddy list opens the Unread Messages window, the tray menu item shows the count, and the Favorites, Group chats and Servers headers say "- N unread" so a collapsed group doesn't hide it. Mark as Read also works for a chat that's gone or can't be opened. `BuddyListForm.UnreadNote`, `UnreadForm.MarkRead`.
-- **Calls recover by themselves:** a call lasts until you leave, Discord removes you, or five minutes pass without a connection. `VoiceCall` in `src/Voice/VoiceManager.cs` asks for a new voice session after any other failure (`Redial`), and `VoiceConnection.CheckHealth` notices frozen connections and missing keys. The tests are in `src/Voice/VoiceRecoveryTests.cs`.
-- **Video calls and screen sharing (Windows only so far):** see the top of `VOICE-PLAN.md`. The packet code can be ported; the Mac can film, encode and decode with AVFoundation, ScreenCaptureKit and VideoToolbox.
-- **Favorite servers:** right-click a server > Pin server to Favorites. Stored in the same list as pinned chats, as `g<server id>`.
-- **Icons and alerts that follow the look:** the window and tray icon change with the layout and theme, and Unread, Mentions and Notifications open inside the modern window.
-- **Modern layout (Windows only so far; candidate for the Mac):** Options > Switch to the modern layout puts everything in one window; classic stays the default. The page (`ui/`) is plain HTML, CSS and JavaScript and could run in a WKWebView as it is: `ui/core.js` has the bridge, `src/Modern/ModernModel.cs` the JSON it's sent, and `ModernForm.Call` the calls it makes. `ui/dev-mock.js` is a small working host to copy from. The sign-in token never goes to the page.
+- **Finding the red dot (Windows 1.9.0, Mac 2.1.0):** a red "N unread" link at the bottom right of the buddy list opens the Unread Messages window, the tray menu item shows the count, and the Favorites, Group chats and Servers headers say "- N unread" so a collapsed group doesn't hide it. Mark as Read also works for a chat that's gone or can't be opened. Windows: `BuddyListForm.UnreadNote`, `UnreadForm.MarkRead`. Mac: `BuddyList.swift`.
+- **Calls recover by themselves:** a call lasts until you leave, Discord removes you, or five minutes pass without a connection. `VoiceCall` in `src/Voice/VoiceManager.cs` asks for a new voice session after any other failure (`Redial`), and `VoiceConnection.CheckHealth` notices frozen connections and missing keys. The tests are in `src/Voice/VoiceRecoveryTests.cs`. Mac: `Call/VoiceCall.swift`, `Call/VoiceConnection.swift`, tests in `VoiceRecoveryTests.swift`.
+- **Video calls and screen sharing:** see the top of `VOICE-PLAN.md`. Windows films, encodes and decodes in WebView2 (`ui/video.js`); the Mac uses AVFoundation, macOS's own screen picker and VideoToolbox (`Call/VideoSource.swift`, `Call/VideoCodec.swift`), with a native window (`Call/CallStage.swift`, `Call/CallView.swift`). Not yet tried with Discord's own servers on the Mac.
+- **Favorite servers:** right-click a server > Pin server to Favorites. Stored in the same list as pinned chats, as `g<server id>`. Mac: `Favorites`, `BuddyRows.build`; it opens and closes separately from the same server under Servers.
+- **Icons and alerts that follow the look:** the window and tray (Mac: Dock and menu bar) icon change with the layout and theme, and Unread, Mentions and Notifications open inside the modern window. The Mac's icon in Finder stays the classic one. Mac: `Modern/AppIcon.swift`.
+- **Modern layout:** Options > Switch to the modern layout puts everything in one window; classic stays the default (setting `Layout`). Both apps show the same page (`ui/`): Windows in WebView2 (`src/Modern/ModernForm.cs`, `ModernModel.cs`), the Mac in a WKWebView (`mac/Sources/Buzzcord/Modern/`). The page is told which it is on (`MAC` in `ui/core.js`; Windows is the default). A new `host(...)` name in the page needs a case in `ModernForm.cs` and in `ModernCalls.swift`; a Mac test fails while the Mac's is missing. The sign-in token never goes to the page.
+  - Mac only in the page: drafts kept between starts, Pause Alerts, Show Others When I'm Typing, Tell Me When They Sign In.
+- **Quiet while gaming:** no sounds, pop-ups or Dock bounce while a game runs, only a silent banner (Windows: the tray balloon). On by default. The Mac looks for games on this Mac only and tells Discord nothing unless Show What I'm Playing is on. Mac: `Quiet.swift`, `Notifier.decide`.
+- **"Friends can't see your game" warning:** both apps read Discord's Activity Privacy setting (`show_current_game` in READY `user_settings` and USER_SETTINGS_UPDATE). When it's off, Discord strips your game from what friends see even though Buzzcord sends it, so the "Playing X" line turns red with "(friends can't see it)", and clicking it offers to turn the setting on (PATCH `/users/@me/settings`). Both log what Discord actually broadcasts from SESSIONS_REPLACE. Windows: `Session.DiscordSharesGames`, `Session.Broadcast`. Mac: `GameVisibility.swift`, only while Show What I'm Playing is on.
 - **The red (1) fix:** message requests (and DMs Discord filtered as spam) never count as unread, and a DM with no read marker from Discord (never opened anywhere) only counts while its last message is under 14 days old. Mac: `Session.isUnread`, `neverOpenedCounts`. Windows: `Session.IsUnread`, `Session.NeverOpenedCounts`, `Channel.IsRequest`.
 
 - **Launch safety (2026-11-08):** the one-time notice before the first sign-in (Windows `NoticeForm.cs`, Mac `Notice.swift`, same wording), the token box warning, and the About box (not affiliated with Discord Inc. or Yahoo, MIT License, site and source links). Difference: Windows ticks Start with Windows in the notice by default; the Mac's Open at Login box starts unticked.
@@ -83,11 +86,9 @@ missing here. Fill in the "Windows since 2026-11-02" list and the Mac side gets 
 - **"Don't Share" for one game** and Share Hidden Games Again. Windows has no per-game hiding, only the per-account switch and Detect running games.
 - **Echo cancellation fallback:** tries voice processing on the chosen pair, checks that sound really moves, else runs mic and speakers separately, else falls back to the system default; switches over when devices are plugged in or out mid-call. `VoiceAudio.swift`. Not ported: Windows calls have no echo cancellation at all yet (the mic and speakers always run separately, and the README says to use headphones), so the problem this works around (voice processing failing when the mic and speakers are separate USB devices) can't happen there.
 
-## Not on the Mac
+## Small differences
 
-- Quiet while gaming (the Mac's Options > Pause Alerts is the manual version).
-- **"Friends can't see your game" warning:** Windows reads Discord's Activity Privacy setting (`show_current_game` in READY `user_settings` and USER_SETTINGS_UPDATE). When it's off, Discord strips your game from what friends see even though Buzzcord sends it, so the header's "Playing X" line turns red with "(friends can't see it)", and clicking it PATCHes `/users/@me/settings` `show_current_game: true`. It also reads SESSIONS_REPLACE to log what Discord actually broadcasts (`presence <id>: sent [...] / Discord shows [...]` in buzzcord.log). `Session.DiscordSharesGames`, `Session.Broadcast`, BuddyListForm header.
-- Neither version has video calls or screen share. (This list used to say only the Mac lacked them; Windows doesn't have them either.)
+- With a chat open and in front, the Mac still shows a banner for its new messages; Windows doesn't.
 
 ## Windows 1.6.0 and 1.7.0, ported in Mac 1.8.0 (2026-12-17)
 
@@ -114,10 +115,10 @@ missing here. Fill in the "Windows since 2026-11-02" list and the Mac side gets 
 
 Nothing. The newest change in `src/` is from 2026-11-02 09:11 (Philippine time), the profile game Board, and the Mac port already has the Board, so the copy it was written from was current. The repo's `src/` (added in the `windows-source` PR) is the same code.
 
-Windows features from before the copy that the Mac doesn't have, or does differently, are listed under "Not on the Mac" above. They were missing from this file before.
+Windows features from before the copy that the Mac doesn't have, or does differently, were ported in Mac 2.1.0.
 
 Later, Windows ported the Mac-only features (see "Ported from the Mac"), so those need nothing on the Mac side. One thing found while porting that the Mac should fix (**fixed 2026-11-08**: the Mac now spaces them 1.1 s apart per account too, `UnreadModel.markAllRead`): **Mark All as Read** in the Unread window calls `Session.markRead(_:)` in a loop, but `markRead` skips the ack to Discord when the previous one was under a second ago, so on each account only the first chat's read marker reaches Discord (threads aside, which use the unthrottled `markRead(channelId:upTo:)`; the others are read in Buzzcord only and come back as unread after a restart or on the phone). Windows spaces them 1.1 seconds apart (`UnreadForm.MarkAll`).
 
 ## Building and checking the Mac side
 
-`cd mac && ./build.sh --install` builds a universal app. `swift test` runs the tests (MLS vectors, a full call against a fake voice server, game lists, rich presence socket, Auto-Away, devices, shortcut, unread, unfriend detection, upload limits and paste, and `Version18Tests` for everything added in 1.8.0). Hidden checks are listed at the end of `mac/README.md`.
+`cd mac && ./build.sh --install` builds a universal app. `swift test` runs the tests (MLS vectors, a full call against a fake voice server, game lists, rich presence socket, Auto-Away, devices, shortcut, unread, unfriend detection, upload limits and paste, `Version18Tests` for everything added in 1.8.0, the modern layout's page, call recovery, and video against a fake Discord). Hidden checks are listed at the end of `mac/README.md`.
