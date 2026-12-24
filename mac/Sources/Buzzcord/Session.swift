@@ -444,9 +444,6 @@ final class Session: ObservableObject {
     private func handle(_ t: String, _ d: JObj) {
         switch t {
         case "READY": onReadyEvent(d); resubscribeMembers()
-        case "SESSIONS_REPLACE": applySessions(d.objs("list"))
-        case "USER_SETTINGS_UPDATE":
-            if d.has("show_current_game") { discordSharesGames = d.bool("show_current_game"); changed() }
         case "RESUMED": if !memberSubs.isEmpty { resubscribeMembers() }
         case "GUILD_MEMBER_LIST_UPDATE": onMemberListUpdate(d)
         case "READY_SUPPLEMENTAL":
@@ -485,6 +482,9 @@ final class Session: ObservableObject {
             }
         case "MESSAGE_REACTION_ADD", "MESSAGE_REACTION_REMOVE", "MESSAGE_REACTION_REMOVE_ALL", "MESSAGE_REACTION_REMOVE_EMOJI":
             onReaction?(t, d)
+        case "SESSIONS_REPLACE": applySessions(d.objs("list"))
+        case "USER_SETTINGS_UPDATE":
+            if d.has("show_current_game") { discordSharesGames = d.bool("show_current_game"); changed() }
         case "USER_GUILD_SETTINGS_UPDATE":
             applyGuildSettings(d)
             changed()
