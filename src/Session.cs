@@ -620,10 +620,13 @@ namespace Buzzcord
                 Json.O("username", username.Trim().TrimStart('@'), "discriminator", null), "Add Friend");
         }
 
-        // Accepts their request if they sent one, otherwise sends one to them.
+        // Accepts their request if they sent one, otherwise sends one to them. Discord refuses to
+        // accept someone it thinks you don't know unless the request says you meant to.
         public Task AddOrAcceptFriend(string userId, string location)
         {
-            return Api.SendWithContext(HttpMethod.Put, "/users/@me/relationships/" + userId, new JObj(), location);
+            int rel;
+            bool theirs = Relationships.TryGetValue(userId, out rel) && rel == 3;
+            return Api.SendWithContext(HttpMethod.Put, "/users/@me/relationships/" + userId, theirs ? Json.O("confirm_stranger_request", true) : new JObj(), location);
         }
 
         // Ignores a request, cancels one you sent, or unfriends.

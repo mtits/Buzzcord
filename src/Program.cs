@@ -15,9 +15,9 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("A lightweight, old-school messenger for Discord")]
 [assembly: AssemblyCompany("Marc Turtal")]
 [assembly: AssemblyCopyright("Â© 2026 Marc Turtal")]
-[assembly: AssemblyVersion("2.0.0.0")]
-[assembly: AssemblyFileVersion("2.0.0.0")]
-[assembly: AssemblyInformationalVersion("2.0.0")]
+[assembly: AssemblyVersion("2.1.1.0")]
+[assembly: AssemblyFileVersion("2.1.1.0")]
+[assembly: AssemblyInformationalVersion("2.1.1")]
 
 namespace Buzzcord
 {
@@ -340,6 +340,15 @@ namespace Buzzcord
                 ShowWindow(win);
                 return true;
             }
+        }
+
+        // The accounts in the order the user dragged them into; kept for the next start.
+        public void OrderAccounts(List<string> keys)
+        {
+            var old = new List<BuddyListForm>(windows);
+            Func<BuddyListForm, int> place = w => { int i = keys.IndexOf(w.Session.TokenKey); return i < 0 ? keys.Count + old.IndexOf(w) : i; };
+            windows.Sort((a, b) => place(a).CompareTo(place(b)));
+            PersistAccounts();
         }
 
         // The accounts file always mirrors the accounts that are signed in right now.

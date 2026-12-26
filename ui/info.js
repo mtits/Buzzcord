@@ -42,10 +42,43 @@ async function drawPerson(a, id, guild) {
   };
   clearInterval(ticking); tick(); if (act && act.start) ticking = setInterval(tick, 1000);
   const rel = p.relation, here = shown.kind === 'chat', do_ = (fn, done) => async () => { await say(fn, a.key, id).then(() => done && toast(done), () => { }); };
+  // Redrawn when their status changes: what was already there stays, and so does your place in it.
+  const again = want.rest || MAC && h('div'), top = want.rest ? $('.infobody', info).scrollTop : 0, rest = want.rest = again || h('div.about', null, h('p.dim', null, 'Loading the rest…'));
+  if (!again) aboutOf(a, id, guild).then(x => {
+    fill(rest, aboutRows(a, id, x));
+    if (want !== shown || !x.banner && x.color == null && !x.pronouns) return;
+    want.top = x; const c = $('.pcard', info); if (c) dress(c, x);
+  });
+  const dress = (c, x) => {
+    if (x.banner || x.color != null) { c.classList.add('banner'); c.style.setProperty('--c', x.color != null ? css(x.color) : 'var(--accent)'); if (x.banner) c.style.setProperty('--pic', 'url("' + x.banner + '")'); }
+    if (x.pronouns) $('.dim', c).append(' · ' + x.pronouns);
+  };
   panel(here ? 'Profile' : p.name, h('div.pcard', null, withDot(avatar(id, p.name, p.pic, 96), p.status), h('h2', null, p.name), h('span.dim', null, '@' + p.user), h('span', null, STATUS[p.status], p.line && !p.active ? ', ' + p.line : '')),
     act && h('div.setbox.actcard', null, act.pic ? h('span.art', null, h('img', { src: act.pic, alt: '' }), act.small && h('img.small', { src: act.small, alt: '' })) : null, h('div', null, h('b', null, act.title), act.lines.map(t => h('div', null, t)), since, line && h('div.progress', null, line))),
-    h('div.acts', null, !here && !p.me && btn('Message', () => openPerson(a, id), 'primary'), btn('Full profile', () => host('profile', a.key, id, guild || null)), rel === 3 && btn('Accept request', do_('accept')), rel === 0 && !p.me && btn('Add friend', do_('accept', 'Friend request sent.')), iconBtn('dots', 'More', e => personMenu(e, a, id, guild))),
-    h('dl', null, h('dt', null, 'On Discord since'), h('dd', null, p.since), rel === 1 && [h('dt', null, 'Friends'), h('dd', null, 'Yes')], rel === 2 && [h('dt', null, 'Blocked'), h('dd', null, 'Yes')], rel === 4 && [h('dt', null, 'Friend request'), h('dd', null, 'Sent')]));
+    h('div.acts', null, !here && !p.me && btn('Message', () => openPerson(a, id), 'primary'), MAC && btn('Full profile', () => host('profile', a.key, id, guild || null)), rel === 3 && btn('Accept request', do_('accept')), rel === 0 && !p.me && btn('Add friend', do_('accept', 'Friend request sent.')), iconBtn('dots', 'More', e => personMenu(e, a, id, guild))),
+    h('dl', null, h('dt', null, 'On Discord since'), h('dd', null, p.since), rel === 1 && [h('dt', null, 'Friends'), h('dd', null, 'Yes')], rel === 2 && [h('dt', null, 'Blocked'), h('dd', null, 'Yes')], rel === 4 && [h('dt', null, 'Friend request'), h('dd', null, 'Sent')]), rest);
+  if (want.top) dress($('.pcard', info), want.top);
+  if (top) $('.infobody', info).scrollTop = top;
+}
+
+// The rest of the profile, asked for once per person every few minutes: Discord counts these.
+const abouts = new Map();
+function aboutOf(a, id, guild) {
+  const k = [a.key, id, guild].join(), old = abouts.get(k);
+  if (old && Date.now() - old.at < 3e5) return old.got;
+  const got = host('about', a.key, id, guild || null).catch(e => ({ problem: e.message }));
+  abouts.set(k, { at: Date.now(), got }); got.then(p => { if (p.problem) abouts.delete(k); });
+  return got;
+}
+function aboutRows(a, id, p) {
+  const sec = (name, ...rows) => h('section', null, h('h3', null, name), rows);
+  return [p.problem && h('p.dim', null, p.problem),
+    p.bio && sec('About me', html(p.bio)),
+    p.joined && sec('Member of ' + p.joined.server + ' since', h('span', null, p.joined.since), p.nick && h('span.dim', null, 'As ' + p.nick)),
+    (p.boards || []).map(b => sec(b.title, b.games.map(g => h('div.pgame', null, avatar(g.id, g.name, g.pic, 40, true), h('span.mid', null, h('b', null, g.name), g.tags.length ? h('small', null, g.tags.join(', ')) : null, g.comment && h('small', null, g.comment)))))),
+    p.links && p.links.length ? sec('Connections', p.links.map(c => h('div.plink', null, h('span.dim', null, c.type), c.url ? h('a', { href: c.url }, c.name) : h('span', null, c.name), c.verified && h('span.dim', { title: 'Verified' }, icon('check', 14))))) : null,
+    p.friends && p.friends.length ? sec(plural(p.friends.length, 'mutual friend'), p.friends.map(f => h('button.row.slim', { type: 'button', onclick: () => showPerson(a, f.id) }, avatar(f.id, f.name, f.pic, 28), h('span.mid', null, h('span.name', null, f.name))))) : null,
+    p.servers && p.servers.length ? sec(plural(p.servers.length, 'mutual server'), p.servers.map(g => h('button.row.slim', { type: 'button', onclick: () => openServer(a, g.id) }, avatar(g.id, g.name, g.icon, 28, true), h('span.mid', null, h('span.name', null, g.name), g.nick && h('span.line', null, 'As ' + g.nick))))) : null];
 }
 // The person's own row changed: status, game or friendship.
 function refreshPerson() {

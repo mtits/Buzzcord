@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace Buzzcord
 {
@@ -177,6 +178,80 @@ namespace Buzzcord
                 return n != 0 ? n : Snowflake.Compare(a.Id, b.Id);
             });
             return list;
+        }
+
+        // ---- the channel a server opens on ----
+
+        static string LastKey(Session s) { return "Modern.Channels." + s.TokenKey; }
+
+        // "server:channel" for each server, newest last.
+        static List<string> LastChannels(Session s) { return new List<string>(Settings.Get(LastKey(s), "").Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)); }
+
+        public static void RememberChannel(Session s, Channel c)
+        {
+            if (!c.IsText) return;
+            var list = LastChannels(s);
+            string now = c.GuildId + ":" + c.Id;
+            if (list.Contains(now)) return;
+            list.RemoveAll(x => x.StartsWith(c.GuildId + ":"));
+            list.Add(now);
+            Settings.Set(LastKey(s), string.Join(" ", list));
+            Settings.Save();
+        }
+
+        // The last channel you opened there, or else the first one you can read, as Discord does.
+        public static string StartChannel(Session s, Guild g)
+        {
+            var text = VisibleChannels(s, g).FindAll(c => c.IsText);
+            var c0 = text.Find(c => LastChannels(s).Contains(g.Id + ":" + c.Id)) ?? (text.Count > 0 ? text[0] : null);
+            return c0 != null ? c0.Id : null;
+        }
+
+        // ---- a full profile ----
+
+        public static JObj About(Session s, JObj p, string id, string guildId)
+        {
+            JObj u = p.Obj("user") ?? new JObj(), up = p.Obj("user_profile") ?? new JObj(), member = p.Obj("guild_member");
+            string banner = u.Str("banner") ?? up.Str("banner"), bio = up.Str("bio") ?? u.Str("bio");
+            long color = u.Has("accent_color") && u["accent_color"] != null ? u.Long("accent_color") : up.Has("accent_color") && up["accent_color"] != null ? up.Long("accent_color") : -1;
+            var o = Json.O("banner", banner != null ? "https://cdn.discordapp.com/banners/" + id + "/" + banner + (banner.StartsWith("a_") ? ".gif" : ".png") + "?size=600" : null, "color", color >= 0 ? (object)color : null,
+                "pronouns", up.Str("pronouns"), "bio", string.IsNullOrEmpty(bio) ? null : MessageHtml.Content(s, bio, true), "nick", member != null ? member.Str("nick") : null);
+
+            Guild g = null;
+            DateTime joined;
+            if (member != null && guildId != null && s.Guilds.TryGetValue(guildId, out g) && DateTime.TryParse(member.Str("joined_at"), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out joined))
+                o["joined"] = Json.O("server", g.Name, "since", joined.ToLocalTime().ToString("MMMM d, yyyy"));
+
+            var boards = new List<object>();
+            foreach (var kind in GameBoard.Kinds)
+            {
+                var games = new List<object>();
+                foreach (var e in GameBoard.Entries(p.Arr("widgets"), kind.Type))
+                {
+                    string gid = e.Str("game_id");
+                    if (gid == null) continue;
+                    var game = GameBoard.Cached(gid);
+                    var tags = new List<object>();
+                    foreach (var t in e.Arr("tags") ?? new List<object>()) tags.Add(GameBoard.TagText(Convert.ToString(t)));
+                    games.Add(Json.O("id", gid, "name", game != null && game.Name != null ? game.Name : "Game " + gid, "pic", game != null ? game.IconUrl : null, "tags", tags, "comment", e.Str("comment")));
+                }
+                if (games.Count > 0) boards.Add(Json.O("title", kind.Title, "games", games));
+            }
+            o["boards"] = boards;
+
+            var servers = new List<object>();
+            foreach (var m in p.Objs("mutual_guilds"))
+                if (s.Guilds.TryGetValue(m.Str("id") ?? "", out g)) servers.Add(Json.O("id", g.Id, "name", g.Name, "icon", g.IconUrl(64), "nick", m.Str("nick")));
+            o["servers"] = servers;
+            var friends = new List<object>();
+            foreach (var f in p.Objs("mutual_friends"))
+                if (f.Str("id") != null) friends.Add(Json.O("id", f.Str("id"), "name", User.From(f).DisplayName, "pic", User.From(f).AvatarUrl(64)));
+            o["friends"] = friends;
+            var links = new List<object>();
+            foreach (var c in p.Objs("connected_accounts"))
+                links.Add(Json.O("type", ProfileForm.Title(c.Str("type")), "name", c.Str("name"), "url", ProfileForm.ConnectionUrl(c.Str("type"), c.Str("name"), c.Str("id")), "verified", c.Bool("verified")));
+            o["links"] = links;
+            return o;
         }
 
         // ---- unread, mentions and notifications ----

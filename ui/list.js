@@ -7,16 +7,41 @@ const UI = { query: '', found: null, server: new Map(), rows: new Map(), all: ne
 // ---- Accounts ----
 
 function drawRail() {
+  if (dragging) return;
   fill($('#rail'), S.order.map(key => {
     const a = S.accounts.get(key), me = a && a.ready && person(a, a.me), name = me ? me.name : 'Signing in…';
     return h('button.acc' + (key === S.cur ? '.on' : ''), {
       type: 'button', title: name + (a && a.unread ? ', ' + a.unread + ' unread' : ''), 'aria-label': 'Account ' + name, 'aria-current': key === S.cur ? 'true' : null,
-      onclick: () => switchTo(key), oncontextmenu: e => { switchTo(key); accountMenu(e, a); }
+      'data-key': key, onpointerdown: dragAccount, ondragstart: e => e.preventDefault(), onclick: () => switchTo(key), oncontextmenu: e => { switchTo(key); accountMenu(e, a); }
     }, me ? avatar(a.me, name, me.pic, 42) : h('span.av', { style: 'width:42px;height:42px;background:var(--dim)' }, '…'), me && dot(a.shown), a && a.unread ? h('span.badge.hot', null, a.unread > 99 ? '99+' : a.unread) : null);
   }), h('button.acc.add', { type: 'button', title: 'Add another account', 'aria-label': 'Add another account', onclick: () => host('do', 'addAccount') }, icon('plus')),
     h('span.grow'), h('button.acc.add', { type: 'button', title: 'Settings', 'aria-label': 'Settings', onclick: () => settingsDialog() }, icon('gear')));
 }
 const redrawRail = throttled(drawRail);
+
+// Drag an account up or down to reorder them. The others move out of its way as it passes.
+let dragging = null;
+function dragAccount(e) {
+  if (MAC || e.button || S.order.length < 2) return;   // the Mac app doesn't keep an order yet
+  const me = e.currentTarget, from = e.clientY, before = S.order.join();
+  const move = ev => {
+    if (!dragging && Math.abs(ev.clientY - from) < 6) return;
+    dragging = me; me.classList.add('drag');
+    for (let near; (near = me.previousElementSibling) && ev.clientY < middle(near);) me.after(near);
+    for (let near; (near = me.nextElementSibling) && near.dataset.key && ev.clientY > middle(near);) me.before(near);
+  };
+  const end = ev => {
+    removeEventListener('pointermove', move); removeEventListener('pointerup', end); removeEventListener('pointercancel', end); removeEventListener('blur', end);
+    if (!dragging) return;
+    // The click that ends a drag isn't a click on the account.
+    const eat = c => { c.stopPropagation(); c.preventDefault(); }; addEventListener('click', eat, true); setTimeout(() => removeEventListener('click', eat, true));
+    dragging = null;
+    if (ev.type === 'pointerup') { S.order = [...$('#rail').querySelectorAll('[data-key]')].map(b => b.dataset.key); if (S.order.join() !== before) quiet(say('order', S.cur, ...S.order)); }
+    drawRail();
+  };
+  addEventListener('pointermove', move); addEventListener('pointerup', end); addEventListener('pointercancel', end); addEventListener('blur', end);
+}
+const middle = e => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; };
 
 function switchTo(key) {
   if (key === S.cur || !S.accounts.has(key)) return;
@@ -27,7 +52,7 @@ const tellCurrent = () => { if (MAC) quiet(host('current', S.cur)); };
 function accountMenu(e, a) {
   if (!a || !a.ready) return;
   showMenu(e, [['online', 'idle', 'dnd', 'invisible'].map(s => [STATUS[s], () => say('status', a.key, s), { on: a.status === s }]),
-    null, ['Set a status message…', () => customStatus(a)], ['Share my game activity', () => say('shares', a.key, !a.shares), { on: a.shares }], ['My profile', () => host('profile', a.key, a.me)], null,
+    null, ['Set a status message…', () => customStatus(a)], ['Share my game activity', () => say('shares', a.key, !a.shares), { on: a.shares }], ['My profile', () => showPerson(a, a.me)], null,
     ['Open saved files', () => host('savedAll', a.key)], ['Blocked users…', () => host('blocked', a.key)],
     ['Sign out', async () => { if (await confirmBox('Sign out ' + person(a, a.me).name + '?', 'Buzzcord forgets this account on this ' + (MAC ? 'Mac' : 'PC') + '. Saved files stay.', 'Sign out', true)) host('signOut', a.key); }, { danger: true }]].flatMap(x => x && Array.isArray(x[0]) ? x : [x]));
 }
@@ -127,7 +152,7 @@ function sections(a) {
     Favorites: { rows: chats(pins, 'v', true).concat(servers.map(server('w'))), fresh: fresh(pins) + servers.filter(g => g.mentions).length }, Recent: { rows: chats(dms, 'c'), fresh: fresh(dms) }, Groups: { rows: chats(groups, 'c'), fresh: fresh(groups) },
     Playing: { rows: playing.map(f => () => keptFriend(a, f, 'y')) }, Friends: { rows: online.map(f => () => keptFriend(a, f, 'f')), note: online.length + ' of ' + a.friends.length }, Offline: { rows: offline.map(f => () => keptFriend(a, f, 'f')) },
     Servers: { rows: a.guilds.map(server('g')), fresh: a.guilds.filter(g => g.mentions).length },
-    Requests: { rows: [...a.incoming.map(f => () => kept('p' + f, person(a, f), () => requestRow(a, f, false))), ...a.outgoing.map(f => () => kept('p' + f, person(a, f), () => requestRow(a, f, true)))], fresh: a.incoming.length }
+    Requests: { rows: a.outgoing.map(f => () => kept('p' + f, person(a, f), () => requestRow(a, f, true))) }
   };
 }
 const closedNow = () => new Set((S.settings.closed || '').split('|').filter(Boolean));
@@ -148,10 +173,12 @@ function drawSide() {
   const out = UI.query ? results(a) : server ? serverRows(a, server) : [];
   if (!out.length) {
     const all = sections(a), closed = closedNow();
+    // Someone waiting for an answer: above every group, and never folded away.
+    if (a.incoming.length && (!tab[1] || tab[0] === 'Friends')) out.push(h('div.sec.fixed', null, h('span', null, 'Friend requests'), h('span.badge.hot', null, a.incoming.length)), ...a.incoming.map(f => kept('i' + f, person(a, f), () => requestRow(a, f, false))));
     for (const { id, name } of S.settings.order || []) {
       const s = all[id]; if (!s || !s.rows.length || tab[1] && !tab[1].includes(id)) continue;
       const shut = closed.has(id) && !(tab[1] && tab[1].length === 1), max = UI.all.has(id) ? 1e9 : id === 'Recent' ? 25 : 60;
-      if (!(tab[1] && tab[1].length === 1)) out.push(secHead(id, name.replace(' (online)', ''), s.note || s.rows.length, shut, s.fresh));
+      if (!(tab[1] && tab[1].length === 1)) out.push(secHead(id, id === 'Requests' ? 'Requests you sent' : name.replace(' (online)', ''), s.note || s.rows.length, shut, s.fresh));
       if (shut) continue;
       for (const r of s.rows.slice(0, max)) out.push(r());
       if (s.rows.length > max) out.push(btn('Show all ' + s.rows.length, () => { UI.all.add(id); drawSide(); }, 'link'));
@@ -165,9 +192,15 @@ const redrawSide = throttled(drawSide, 80);
 
 // ---- One server, opened in the same column ----
 
-function openServer(a, id) {
+// It opens on the channel you last had open there, or the server's first one, so the chat beside
+// the list is never from somewhere else. A narrow window has room for one of them: the channels.
+async function openServer(a, id) {
+  const was = CV;
   UI.server.set(a.key, id); if (UI.query) searchFor('', true);
-  listBox.scrollTop = 0; quiet(host('guild', a.key, id)); drawSide();
+  listBox.scrollTop = 0; drawSide();
+  const start = await host('guild', a.key, id).catch(() => null);
+  if (MAC || UI.server.get(a.key) !== id || S.cur !== a.key || CV !== was || innerWidth <= 760) return;
+  if (start) openChat(a.key, start); else closeChat();
 }
 function leaveServer(a) { UI.server.delete(a.key); quiet(host('guild', a.key, null)); listBox.scrollTop = 0; drawSide(); }
 
@@ -247,7 +280,7 @@ function personMenu(e, a, id, guild, c) {
   c = c || a.chats.find(x => x.kind === 'dm' && x.user === id);
   const rel = a.friends.includes(id) ? 1 : a.blocked.includes(id) ? 2 : a.incoming.includes(id) ? 3 : a.outgoing.includes(id) ? 4 : 0, me = id === a.me, t = callIsIn(a, S.call && S.call.channel) && S.call.people.find(p => p.id === id);
   const block = async () => { if (await confirmBox('Block ' + person(a, id).name + '?', 'They won’t be able to message or call you, and their messages in servers and groups are folded away. If you’re friends, this also removes them as a friend. They aren’t told.', 'Block', true)) say('block', a.key, id); };
-  showMenu(e, [...(c ? chatItems(a, c) : me ? [] : [['Message', () => openPerson(a, id)]]), ['Profile', () => host('profile', a.key, id, guild || null)],
+  showMenu(e, [...(c ? chatItems(a, c) : me ? [] : [['Message', () => openPerson(a, id)]]), ['Profile', () => showPerson(a, id, guild)], ['Profile in its own window', () => host('profile', a.key, id, guild || null)],
     t && !me && h('label.mi', null, h('span', null, 'Volume'), h('input', { type: 'range', min: '0', max: '200', value: t.volume, oninput: ev => host('volume', id, ev.target.value) })),
     ...(me ? [] : [null, rel === 0 && ['Add friend', () => say('accept', a.key, id).then(() => toast('Friend request sent.'))], rel === 3 && ['Accept friend request', () => say('accept', a.key, id)], rel === 4 && ['Cancel friend request', () => say('remove', a.key, id)],
       c && !c.pinned && ['Remove from Recent', () => { if (CV && CV.id === c.id) closeChat(); say('closeDm', a.key, c.id); }],

@@ -460,7 +460,8 @@ namespace Buzzcord
 
         async Task<object> Call(string fn, List<object> args)
         {
-            Func<int, string> str = i => i < args.Count ? Convert.ToString(args[i], CultureInfo.InvariantCulture) : null;
+            // The page's null stays null: as empty text it ends up in Discord's addresses ("&guild_id=").
+            Func<int, string> str = i => i < args.Count && args[i] != null ? Convert.ToString(args[i], CultureInfo.InvariantCulture) : null;
             Func<int, bool> yes = i => i < args.Count && args[i] is bool && (bool)args[i];
             switch (fn)
             {
@@ -505,7 +506,19 @@ namespace Buzzcord
             string id = str(1);
             switch (fn)
             {
-                case "guild": a.OpenGuild = id; SendState(a); return true;
+                case "guild":   // answers with the channel to show: the last one opened there, or the first
+                    a.OpenGuild = id;
+                    SendState(a);
+                    Guild into;
+                    return id != null && s.Guilds.TryGetValue(id, out into) ? ModernModel.StartChannel(s, into) : null;
+                case "order":
+                    var keys = new List<string>();
+                    for (int i = 0; i < args.Count; i++) keys.Add(str(i));
+                    app.OrderAccounts(keys);
+                    Func<Account, int> place = x => app.Windows.IndexOf(x.Window);
+                    accounts.Sort((x, y) => place(x).CompareTo(place(y)));
+                    SendAccounts();
+                    return true;
                 case "find": return ModernModel.FindChannels(s, (id ?? "").TrimStart('#'), a.Previews);
                 case "readGuild":
                     Guild g;
@@ -532,6 +545,7 @@ namespace Buzzcord
                 case "savedAll": BuddyListForm.OpenFolder(Path.Combine(Settings.SaveFolder, AutoSaver.Clean(s.Me != null ? s.Me.Username : ""))); return true;
                 case "signOut": BeginInvoke((Action)(() => app.RemoveAccount(a.Window, "signed out from the modern layout"))); return true;
                 case "person": return Person(s, id, await PresenceManager.AppIconUrl(AppOf(s, id)));
+                case "about": return await About(s, id, str(2));
                 case "profile": ProfileForm.Open(s, id, str(2)); return true;
                 case "dm": return ModernModel.Chat(s, await s.OpenDm(id), a.Previews);
                 case "add": await s.SendFriendRequest(id); return true;
@@ -643,6 +657,21 @@ namespace Buzzcord
             return o;
         }
 
+        // The rest of a profile. Discord may refuse it; the panel then says why under what it already shows.
+        static async Task<JObj> About(Session s, string id, string guildId)
+        {
+            JObj p;
+            try { p = await ProfileForm.Fetch(s, id, guildId); }
+            catch (Exception ex)
+            {
+                Program.Log("modern about: " + ex.GetBaseException().Message);
+                return Json.O("problem", ProfileForm.Problem(ex));
+            }
+            if (p == null) return Json.O("problem", "Discord sent an empty profile.");
+            await GameBoard.FetchAll(new List<string>(GameBoard.GameIds(p.Arr("widgets"))));
+            return ModernModel.About(s, p, id, guildId);
+        }
+
         // Static ones only: sending animated emoji needs Nitro.
         static List<object> ServerEmoji(Guild g)
         {
@@ -662,7 +691,9 @@ namespace Buzzcord
             openAccount = a;
             openChannel = c;
             lastTyping = DateTime.MinValue;
-            if (c.GuildId != null) a.Session.SubscribeMembers(c);
+            if (c.GuildId == null) return;
+            a.Session.SubscribeMembers(c);
+            ModernModel.RememberChannel(a.Session, c);
         }
 
         void LeaveChat()

@@ -66,7 +66,7 @@ function drawAlerts(a, list) {
   if (!list.length) return fill(inbox.body, h('p.empty', null, 'Nothing yet. Alerts Buzzcord shows you are listed here.'));
   fill(inbox.body, h('div.inhead', null, h('span.dim', null, plural(list.length, 'alert') + ', newest first'), btn('Clear', async () => { if (await confirmBox('Clear the notification history?', 'Your messages aren’t touched.', 'Clear', true)) { await say('clearAlerts', a.key); if (inbox) loadInbox(); } })),
     list.map(n => h('article.inrow' + (n.fresh ? '.fresh' : ''), null, h('div.top', null, h('span.tag' + (n.kind === 'Unfriended' ? '.bad' : ''), null, ALERT[n.kind] || n.kind), h('b.name', null, n.title), h('span.grow'), h('time', null, shortTime(n.time))), n.text && h('p.inline', null, n.text),
-      (n.channel || n.user) && h('div.acts', null, n.channel ? btn('Open chat', () => goFromInbox(a.key, n.channel)) : btn('Profile', () => host('profile', a.key, n.user, null))))));
+      (n.channel || n.user) && h('div.acts', null, n.channel ? btn('Open chat', () => goFromInbox(a.key, n.channel)) : btn('Profile', () => { inbox.layer.close(); showPerson(a, n.user); })))));
 }
 
 on('inbox', o => openInbox(o.tab, o.key));

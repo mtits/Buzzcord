@@ -740,9 +740,12 @@ namespace Buzzcord
                 }
             });
 
+            // Someone waiting for an answer goes above every group, whatever the order.
+            if (incoming.Count > 0) sections["Requests"]();
             foreach (var key in GroupOrder.Current)
             {
                 Action add;
+                if (key == "Requests" && incoming.Count > 0) continue;
                 if (sections.TryGetValue(key, out add)) add();
             }
             Fill(rows);

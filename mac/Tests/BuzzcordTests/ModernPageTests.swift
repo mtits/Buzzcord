@@ -459,6 +459,7 @@ final class ModernPageTests: XCTestCase {
                 try find(#"(\w+): \(\) =>"#, String(text[table.upperBound..<end.lowerBound]), &acts)
             }
         }
+        functions.subtract(["about", "order"])   // Windows only so far: the page asks MAC first
         XCTAssertEqual(functions, Set(AppCall.allCases.map(\.rawValue) + AccountCall.allCases.map(\.rawValue) + ChatCall.allCases.map(\.rawValue)))
         XCTAssertEqual(settings, Set(ModernSetting.allCases.map(\.rawValue)))
         XCTAssertEqual(commands, Set(Doing.allCases.map(\.rawValue)))
