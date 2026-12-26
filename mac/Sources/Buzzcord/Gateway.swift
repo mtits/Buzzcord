@@ -44,7 +44,9 @@ final class Gateway {
     private var seq: Int64 = -1
     private var acked = true
     private var stopped = false
-    private(set) var connected = false
+    private var live = false
+    var connected: Bool { live || forTest != nil }
+    var forTest: ((JObj) -> Void)?   // the tests' and demo's Discord: gets what would be sent
 
     var onDispatch: ((String, JObj) -> Void)?
     var onState: ((String) -> Void)?
@@ -81,7 +83,7 @@ final class Gateway {
             ws = task
             task.resume()
             let (closeCode, gotHello) = await receiveLoop(task, resume: resume)
-            connected = false
+            live = false
             heartbeat?.cancel()
             task.cancel()
             if stopped { break }
@@ -147,10 +149,10 @@ final class Gateway {
                 if t == "READY" {
                     sessionId = d?.str("session_id")
                     resumeUrl = d?.str("resume_gateway_url")
-                    connected = true
+                    live = true
                     raise("Online")
                 } else if t == "RESUMED" {
-                    connected = true
+                    live = true
                     raise("Online")
                 }
                 if let d { onDispatch?(t, d) }
@@ -193,6 +195,7 @@ final class Gateway {
     }
 
     func send(_ payload: JObj) {
+        if let forTest { forTest(payload); return }
         guard let ws, ws.state == .running else { return }
         let text = Json.string(payload)
         ws.send(.string(text)) { error in

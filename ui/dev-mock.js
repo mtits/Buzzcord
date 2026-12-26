@@ -1,5 +1,7 @@
 'use strict';
 // Stands in for the host, so the page can be tried in a normal browser (dev.html). Made-up people only.
+// dev.html?dark starts dark; ?platform=mac shows the Mac's words and keys.
+window.__platform = new URLSearchParams(location.search).get('platform');
 
 window.__bridge = (() => {
   let listener; const DISCORD = 1420070400000n, now = Date.now();

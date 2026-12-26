@@ -144,6 +144,16 @@ enum Uploads {
         var isFolder = false
     }
 
+    // The files and folders behind these addresses, as they are on disk now; anything else is left out.
+    static func candidates(_ urls: [URL]) -> [(url: URL, file: Candidate)] {
+        urls.compactMap { u in
+            let v = try? u.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .fileSizeKey])
+            if v?.isDirectory == true { return (u, Candidate(name: u.lastPathComponent, size: 0, isFolder: true)) }
+            guard v?.isRegularFile == true else { return nil }
+            return (u, Candidate(name: u.lastPathComponent, size: Int64(v?.fileSize ?? 0)))
+        }
+    }
+
     struct CheckResult: Equatable {
         var accepted: [Int] = []   // indexes into the candidates
         var notes: [String] = []
@@ -207,6 +217,7 @@ enum PastePick {
     enum Choice: Equatable {
         case files          // file URLs (Finder copies): attach those files
         case data([Item])   // one item per pasteboard item with picture or video data
+        case remote(String, [Item])   // a picture copied in a browser: its address, and the pasteboard's own copy
         case imageFallback  // something NSImage can read (PDF, HEIC...): attach as PNG
         case text
     }
@@ -219,7 +230,8 @@ enum PastePick {
 
     // items: each pasteboard item's types. text: the pasteboard's plain text, if any.
     // canMakeImage: NSImage can read the pasteboard (only asked when nothing else fits).
-    static func choose(_ items: [[String]], text: String?, canMakeImage: () -> Bool = { false }) -> Choice {
+    // imageSrc: the one picture address in its HTML, if that's all the HTML holds.
+    static func choose(_ items: [[String]], text: String?, imageSrc: String? = nil, canMakeImage: () -> Bool = { false }) -> Choice {
         let all = items.flatMap { $0 }
         if all.contains(fileURL) { return .files }
         // Copied text stays text, even when the app put a picture of it alongside (Notes, Excel,
@@ -227,6 +239,8 @@ enum PastePick {
         // only the picture's address there, which isn't text the user meant to paste.
         if let text, !isJustLink(text) || all.contains(rtf) { return .text }
         let picked = items.compactMap(item)
+        // Browsers put only a still copy on the pasteboard; the original has the animation.
+        if let imageSrc, !picked.contains(where: { $0.ext == "gif" }) { return .remote(imageSrc, picked) }
         if !picked.isEmpty { return .data(picked) }
         if text == nil && canMakeImage() { return .imageFallback }
         return .text
@@ -240,6 +254,70 @@ enum PastePick {
         if t.contains(where: { $0.isWhitespace }) { return false }
         guard let u = URL(string: t), let scheme = u.scheme?.lowercased() else { return false }
         return ["http", "https", "file", "data", "blob"].contains(scheme)
+    }
+
+    // The picture's address from a browser's HTML, when the copy is just one picture (no words around it).
+    static func imageSrc(_ html: String?) -> String? {
+        guard var frag = html else { return nil }
+        if let a = frag.range(of: "<!--StartFragment-->", options: .caseInsensitive), let b = frag.range(of: "<!--EndFragment-->", options: .caseInsensitive), a.upperBound <= b.lowerBound {
+            frag = String(frag[a.upperBound..<b.lowerBound])
+        }
+        let ns = frag as NSString, all = NSRange(location: 0, length: ns.length)
+        guard let tag = try? NSRegularExpression(pattern: #"<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')"#, options: .caseInsensitive) else { return nil }
+        let found = tag.matches(in: frag, range: all)
+        guard found.count == 1 else { return nil }
+        let words = decode(frag.replacingOccurrences(of: "<[^>]*>", with: "", options: .regularExpression))
+        guard words.isEmpty else { return nil }
+        let m = found[0], r = m.range(at: 1).location != NSNotFound ? m.range(at: 1) : m.range(at: 2)
+        let src = decode(ns.substring(with: r)), low = src.lowercased()
+        return low.hasPrefix("https://") || low.hasPrefix("http://") || low.hasPrefix("data:image/") ? src : nil
+    }
+
+    private static func decode(_ s: String) -> String {
+        [("&nbsp;", " "), ("&quot;", "\""), ("&#39;", "'"), ("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&")]
+            .reduce(s) { $0.replacingOccurrences(of: $1.0, with: $1.1) }.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // The extension that fits the bytes, or nil if they aren't a picture or video Discord shows.
+    static func sniff(_ data: Data) -> String? {
+        let d = [UInt8](data.prefix(12))
+        guard d.count == 12 else { return nil }
+        func at(_ i: Int, _ s: String) -> Bool { Array(d[i..<i + s.utf8.count]) == Array(s.utf8) }
+        if at(0, "GIF8") { return "gif" }
+        if d[0] == 0x89 && at(1, "PNG") { return "png" }
+        if d[0] == 0xFF && d[1] == 0xD8 && d[2] == 0xFF { return "jpg" }
+        if at(0, "RIFF") && at(8, "WEBP") { return "webp" }
+        if at(4, "ftyp") { return at(8, "qt") ? "mov" : "mp4" }
+        return nil
+    }
+
+    // The copied picture's original file: from a data: address, or downloaded. Nil if it can't be
+    // had or isn't a picture or video.
+    static func fetchOriginal(_ src: String) async -> Data? {
+        if src.lowercased().hasPrefix("data:") {
+            guard let comma = src.firstIndex(of: ","), src[..<comma].lowercased().contains(";base64"),
+                  let d = Data(base64Encoded: String(src[src.index(after: comma)...])), sniff(d) != nil else { return nil }
+            return d
+        }
+        guard let url = URL(string: src) else { return nil }
+        do {
+            let (d, resp) = try await Api.plain.data(from: url)
+            return (resp as? HTTPURLResponse)?.statusCode == 200 && sniff(d) != nil ? d : nil
+        } catch {
+            Log.write("paste: couldn't fetch the copied picture: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    @MainActor
+    static func saveOriginal(_ data: Data) -> URL? {
+        guard let ext = sniff(data) else { return nil }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Buzzcord", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let f = DateFormatter()
+        f.dateFormat = "yyyyMMdd-HHmmss-SSS"
+        let url = dir.appendingPathComponent((["mp4", "mov"].contains(ext) ? "video-" : "image-") + f.string(from: Date()) + "." + ext)
+        return (try? data.write(to: url)) != nil ? url : nil
     }
 
     // Writes the chosen items to files in the temporary folder and returns them.

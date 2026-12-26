@@ -105,16 +105,26 @@ struct VoiceState {
     var guildId: String?
     var sessionId: String?
     var selfMute = false, selfDeaf = false, mute = false, deaf = false
+    var selfVideo = false, selfStream = false   // camera on, sharing a screen
 
     static func from(_ j: JObj, _ guildId: String?) -> VoiceState {
         VoiceState(userId: j.str("user_id") ?? "", channelId: j.str("channel_id"), guildId: j.str("guild_id") ?? guildId, sessionId: j.str("session_id"),
-                   selfMute: j.bool("self_mute"), selfDeaf: j.bool("self_deaf"), mute: j.bool("mute"), deaf: j.bool("deaf"))
+                   selfMute: j.bool("self_mute"), selfDeaf: j.bool("self_deaf"), mute: j.bool("mute"), deaf: j.bool("deaf"),
+                   selfVideo: j.bool("self_video"), selfStream: j.bool("self_stream"))
     }
 }
 
 // Where to connect for voice, from VOICE_STATE_UPDATE + VOICE_SERVER_UPDATE.
 struct VoiceServer {
     var endpoint: String, token: String, serverId: String, sessionId: String, channelId: String
+}
+
+// Things Discord does to the call we're in, outside of joinVoice.
+enum VoiceNews {
+    case moved(VoiceServer)     // to another server or channel; connect there
+    case forgotten              // the gateway session is new, so Discord dropped us; join again
+    case removed                // we're no longer in it
+    case stream(String, JObj)   // STREAM_CREATE, _SERVER_UPDATE and _DELETE: screen shares
 }
 
 struct Overwrite {

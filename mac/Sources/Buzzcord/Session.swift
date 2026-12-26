@@ -2,7 +2,14 @@ import Combine
 import Foundation
 
 enum Prefs {
-    static let d = UserDefaults.standard
+    // The demo has the app's bundle id, so it gets settings of its own instead of yours.
+    static let d: UserDefaults = {
+        let name = "Buzzcord demo"
+        guard CommandLine.arguments.contains("--demo"), let demo = UserDefaults(suiteName: name) else { return .standard }
+        demo.removePersistentDomain(forName: name)
+        demo.set(AppPaths.support.appendingPathComponent("Buzzcord Saved").path, forKey: "SaveFolder")
+        return demo
+    }()
     static func bool(_ k: String, _ def: Bool) -> Bool { d.object(forKey: k) == nil ? def : d.bool(forKey: k) }
     static func set(_ k: String, _ v: Any?) { d.set(v, forKey: k) }
     static func string(_ k: String) -> String? { d.string(forKey: k) }
@@ -23,6 +30,9 @@ final class Session: ObservableObject {
     private(set) var autoAway = false   // idle or screen locked (see AutoAway)
     private var awaySince: Int64 = 0
     var customStatusText: String?
+    var discordSharesGames: Bool?         // Discord's own "share your detected activities" setting; nil = not told
+    var broadcast: [JObj]?                // what Discord shows others for this account (GameVisibility.swift)
+    var lastPresencePush = Date.distantPast
 
     var users: [String: User] = [:]
     var presences: [String: Presence] = [:]
@@ -336,12 +346,19 @@ final class Session: ObservableObject {
     }
 
     func pushPresence() {
-        if gateway.connected { gateway.updatePresence(buildPresence()) }
+        if gateway.connected { sendPresence() }
         if let me { onPresence?(me.id) }
         changed()
     }
 
-    private func buildPresence() -> JObj {
+    private func sendPresence() {
+        lastPresencePush = Date()
+        let presence = buildPresence()
+        Log.write("presence \(me?.id ?? ""): sent [\(Session.activityNames(presence.objs("activities")))]")
+        gateway.updatePresence(presence)
+    }
+
+    func buildPresence() -> JObj {
         // afk tells Discord to send notifications to your phone while you're away from the Mac.
         ["status": shownStatus, "since": autoAway ? awaySince : 0, "activities": myActivities, "afk": autoAway]
     }
@@ -352,8 +369,11 @@ final class Session: ObservableObject {
         set { Prefs.set("ShareActivity." + tokenKey, newValue); pushPresence() }
     }
 
+    // The games this account sends to Discord.
+    var sharedGames: [JObj] { sharesGames ? Playing.activities : [] }
+
     private var myActivities: [JObj] {
-        var acts = sharesGames ? Playing.activities : []
+        var acts = sharedGames
         if let t = customStatusText, !t.isEmpty { acts.append(["name": "Custom Status", "type": 4, "state": t]) }
         return acts
     }
@@ -377,7 +397,8 @@ final class Session: ObservableObject {
     // Ignores a request, cancels one you sent, or unfriends.
     func removeRelationship(_ userId: String, location: String) async throws {
         noteRemovedByMe(userId)
-        try await api.send("DELETE", "/users/@me/relationships/\(userId)", nil, location: location)
+        do { try await api.send("DELETE", "/users/@me/relationships/\(userId)", nil, location: location) }
+        catch { removedByMe.remove(userId); throw error }
     }
 
     func isBlocked(_ userId: String?) -> Bool { userId.map { relationships[$0] == 2 } ?? false }
@@ -386,7 +407,8 @@ final class Session: ObservableObject {
     // servers and group chats still arrive and Buzzcord hides them.
     func block(_ userId: String, location: String) async throws {
         noteRemovedByMe(userId)
-        try await api.send("PUT", "/users/@me/relationships/\(userId)", ["type": 2], location: location)
+        do { try await api.send("PUT", "/users/@me/relationships/\(userId)", ["type": 2], location: location) }
+        catch { removedByMe.remove(userId); throw error }
     }
 
     func unblock(_ userId: String, location: String) async throws {
@@ -428,7 +450,11 @@ final class Session: ObservableObject {
 
     private func handle(_ t: String, _ d: JObj) {
         switch t {
-        case "READY": onReadyEvent(d); resubscribeMembers()
+        case "READY":
+            myVoiceSession = nil
+            onReadyEvent(d)
+            resubscribeMembers()
+            if wantedVoiceChannel != nil { onVoiceNews?(.forgotten) }
         case "RESUMED": if !memberSubs.isEmpty { resubscribeMembers() }
         case "GUILD_MEMBER_LIST_UPDATE": onMemberListUpdate(d)
         case "READY_SUPPLEMENTAL":
@@ -467,6 +493,9 @@ final class Session: ObservableObject {
             }
         case "MESSAGE_REACTION_ADD", "MESSAGE_REACTION_REMOVE", "MESSAGE_REACTION_REMOVE_ALL", "MESSAGE_REACTION_REMOVE_EMOJI":
             onReaction?(t, d)
+        case "SESSIONS_REPLACE": applySessions(d.objs("list"))
+        case "USER_SETTINGS_UPDATE":
+            if d.has("show_current_game") { discordSharesGames = d.bool("show_current_game"); changed() }
         case "USER_GUILD_SETTINGS_UPDATE":
             applyGuildSettings(d)
             changed()
@@ -503,6 +532,7 @@ final class Session: ObservableObject {
             let before = relationships[id] ?? 0
             let type = Int(d.long("type"))
             relationships[id] = type
+            if type == 2 { removedByMe.remove(id) }
             if d.has("nickname") { nicknames[id] = d.str("nickname") }
             if t == "RELATIONSHIP_ADD" && type == 3 { onFriendRequest?(id) }
             if before == 4 && type == 1 { onFriendAccepted?(id) }
@@ -525,6 +555,7 @@ final class Session: ObservableObject {
             onCallChanged?(cid)
         case "CALL_DELETE":
             if let cid = d.str("channel_id") { ringing.removeValue(forKey: cid); onCallChanged?(cid) }
+        case "STREAM_CREATE", "STREAM_SERVER_UPDATE", "STREAM_DELETE": onVoiceNews?(.stream(t, d))
         case "VOICE_SERVER_UPDATE":
             voiceToken = d.str("token")
             voiceEndpoint = d.str("endpoint")   // nil while Discord moves the call to another server
@@ -714,9 +745,13 @@ final class Session: ObservableObject {
         guard let uid = d.str("user_id") else { return }
         let s = VoiceState.from(d, guildId)
         if s.channelId == nil { voiceStates.removeValue(forKey: uid) } else { voiceStates[uid] = s }
-        if let me, uid == me.id, s.channelId != nil, s.channelId == wantedVoiceChannel {
-            myVoiceSession = s.sessionId
-            completeVoice()
+        if let me, uid == me.id, let wanted = wantedVoiceChannel {
+            if pendingVoice != nil {
+                if s.channelId == wanted { myVoiceSession = s.sessionId; completeVoice() }
+            } else if s.sessionId == myVoiceSession, s.channelId != wanted {
+                if let moved = s.channelId { wantedVoiceChannel = moved }   // a moderator moved us; the new server comes next
+                else { onVoiceNews?(.removed) }
+            }
         }
         onVoiceStateChanged?()
         changed()
@@ -725,46 +760,89 @@ final class Session: ObservableObject {
     // MARK: - voice
 
     var onVoiceStateChanged: (() -> Void)?
+    var onVoiceNews: ((VoiceNews) -> Void)?   // for the call we're in
+    var selfVideo = false                     // our camera is on, as others see it
     private var myVoiceSession: String?, voiceToken: String?, voiceEndpoint: String?, voiceServerId: String?, wantedVoiceChannel: String?
-    private var pendingVoice: CheckedContinuation<VoiceServer, Error>?
-    private var voiceAttempt = 0
+    private var pendingVoice: CheckedContinuation<VoiceServer?, Never>?
+
+    // Discord still has this connection of ours in that channel (not another device's).
+    func inVoice(_ channelId: String) -> Bool {
+        guard let me, let s = voiceStates[me.id] else { return false }
+        return s.channelId == channelId && s.sessionId == myVoiceSession
+    }
 
     // Asks the main gateway to put us in a voice channel (or a DM/group call when guildId is
-    // nil); returns the voice server to connect to.
-    func joinVoice(guildId: String?, channelId: String, selfMute: Bool, selfDeaf: Bool) async throws -> VoiceServer {
-        // Still in this call as far as Discord knows (the voice connection dropped): asking to
-        // join again changes nothing, so no new voice state or server comes. Leave first.
-        if let me, voiceStates[me.id]?.channelId == channelId {
-            setVoice(guildId: guildId, channelId: nil, selfMute: false, selfDeaf: false)
-            try await Task.sleep(nanoseconds: 700_000_000)
+    // nil); returns the voice server to connect to. Stops when `wanted` says the call moved on.
+    func joinVoice(guildId: String?, channelId: String, selfMute: Bool, selfDeaf: Bool, wanted: () -> Bool = { true }) async throws -> VoiceServer {
+        // While the main connection is down nothing we send arrives, so wait for it.
+        var waits = 0
+        while !gateway.connected {
+            if waits == 120 { throw ApiError(status: 0, body: nil, raw: "Discord isn't connected right now") }
+            waits += 1
+            try await Task.sleep(nanoseconds: 250_000_000)
+            if !wanted() { throw CancellationError() }
         }
-        pendingVoice?.resume(throwing: CancellationError())
-        pendingVoice = nil
-        wantedVoiceChannel = channelId
-        myVoiceSession = nil; voiceToken = nil; voiceEndpoint = nil
-        voiceAttempt += 1
-        let attempt = voiceAttempt
-        return try await withCheckedThrowingContinuation { k in
-            pendingVoice = k
-            gateway.send(["op": 4, "d": ["guild_id": guildId ?? JNull, "channel_id": channelId, "self_mute": selfMute, "self_deaf": selfDeaf, "self_video": false] as JObj])
-            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
-                guard let self, self.voiceAttempt == attempt, let p = self.pendingVoice else { return }
-                self.pendingVoice = nil
-                p.resume(throwing: ApiError(status: 0, body: nil, raw: "Discord didn't answer the voice join"))
+        var ask = 0
+        while true {
+            // Still in this call as far as Discord knows (the voice connection dropped): asking to
+            // join again changes nothing, so no new voice state or server comes. Leave first.
+            // The same when a join gets no answer, as can happen right after hanging up: leave, ask again.
+            if ask > 0 || me.map({ voiceStates[$0.id]?.channelId == channelId }) == true {
+                setVoice(guildId: guildId, channelId: nil, selfMute: false, selfDeaf: false)
+                try await Task.sleep(nanoseconds: 700_000_000)
+                if !wanted() { throw CancellationError() }
             }
+            wantedVoiceChannel = channelId
+            myVoiceSession = nil; voiceToken = nil; voiceEndpoint = nil
+            if let server = await askForVoice(guildId, channelId, selfMute, selfDeaf) { return server }
+            if !wanted() { throw CancellationError() }
+            if ask == 2 { throw ApiError(status: 0, body: nil, raw: "Discord didn't answer. The channel may be full") }
+            Log.write("call: no answer from Discord, asking again")
+            ask += 1
         }
+    }
+
+    // One join request; nil when nothing comes back within 4 seconds.
+    private func askForVoice(_ guildId: String?, _ channelId: String, _ selfMute: Bool, _ selfDeaf: Bool) async -> VoiceServer? {
+        answerVoice(nil)
+        let late = Task {
+            try await Task.sleep(nanoseconds: 4_000_000_000)
+            answerVoice(nil)
+        }
+        defer { late.cancel() }
+        return await withCheckedContinuation { k in
+            pendingVoice = k
+            sendVoice(guildId, channelId, selfMute, selfDeaf)
+        }
+    }
+
+    private func answerVoice(_ server: VoiceServer?) {
+        let k = pendingVoice
+        pendingVoice = nil
+        k?.resume(returning: server)
+    }
+
+    // The call is over here, whoever ended it.
+    func voiceOver() {
+        wantedVoiceChannel = nil
+        answerVoice(nil)
     }
 
     // Mute/deafen as others see it, or leave (channelId nil).
     func setVoice(guildId: String?, channelId: String?, selfMute: Bool, selfDeaf: Bool) {
         if channelId == nil { wantedVoiceChannel = nil }
-        gateway.send(["op": 4, "d": ["guild_id": guildId ?? JNull, "channel_id": channelId ?? JNull, "self_mute": selfMute, "self_deaf": selfDeaf, "self_video": false] as JObj])
+        sendVoice(guildId, channelId, selfMute, selfDeaf)
+    }
+
+    private func sendVoice(_ guildId: String?, _ channelId: String?, _ selfMute: Bool, _ selfDeaf: Bool) {
+        gateway.send(["op": 4, "d": ["guild_id": guildId ?? JNull, "channel_id": channelId ?? JNull, "self_mute": selfMute, "self_deaf": selfDeaf,
+                                    "self_video": channelId != nil && selfVideo] as JObj])
     }
 
     private func completeVoice() {
-        guard let k = pendingVoice, let sid = myVoiceSession, let token = voiceToken, let endpoint = voiceEndpoint, let cid = wantedVoiceChannel else { return }
-        pendingVoice = nil
-        k.resume(returning: VoiceServer(endpoint: endpoint, token: token, serverId: voiceServerId ?? cid, sessionId: sid, channelId: cid))
+        guard let cid = wantedVoiceChannel, let sid = myVoiceSession, let token = voiceToken, let endpoint = voiceEndpoint else { return }
+        let server = VoiceServer(endpoint: endpoint, token: token, serverId: voiceServerId ?? cid, sessionId: sid, channelId: cid)
+        if pendingVoice != nil { answerVoice(server) } else { onVoiceNews?(.moved(server)) }
     }
 
     func isRingingMe(_ channelId: String) -> Bool { me.map { ringing[channelId]?.contains($0.id) == true } ?? false }
@@ -841,6 +919,7 @@ final class Session: ObservableObject {
         if let settings = d.obj("user_settings") {
             if Prefs.string("Status." + tokenKey) == nil, let s = settings.str("status") { status = s }
             if let cs = settings.obj("custom_status") { customStatusText = cs.str("text") }
+            if settings.has("show_current_game") { discordSharesGames = settings.bool("show_current_game") }
         }
 
         // A fresh READY (first sign-in or a reconnect that couldn't resume): friends who went
@@ -855,7 +934,8 @@ final class Session: ObservableObject {
         for case let o as JObj in ugsList ?? [] { applyGuildSettings(o) }
         readyAt = Date()
         isReady = true
-        gateway.updatePresence(buildPresence())
+        applySessions(d.objs("sessions"))
+        sendPresence()
         onReady?()
         changed()
     }
@@ -886,9 +966,12 @@ final class Session: ObservableObject {
         if let aid = author?.str("id") { typingUntil.removeValue(forKey: aid) }
         guard let cid = m.str("channel_id") else { return }
         if let c = findChannel(cid) {
+            let wasUnread = isUnread(c)
             c.lastMessageId = m.str("id")
             if let me, author?.str("id") == me.id { readStates[cid] = c.lastMessageId }
-            else if me != nil && !isBlocked(author?.str("id")) && (c.isPrivate ? !isMuted(c) : shouldNotifyMention(m)) { mentions[cid] = mentionCount(cid) + 1 }
+            // A blocked user's message doesn't make the chat new (only here: Discord isn't told).
+            else if isBlocked(author?.str("id")) { if !wasUnread { readStates[cid] = c.lastMessageId } }
+            else if me != nil && (c.isPrivate ? !isMuted(c) : shouldNotifyMention(m)) { mentions[cid] = mentionCount(cid) + 1 }
         } else if m.str("guild_id") == nil {
             // A DM channel we haven't seen yet.
             let ch = Channel()

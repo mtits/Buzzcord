@@ -353,7 +353,8 @@ enum MessageHtml {
         return out
     }
 
-    static func content(_ s: Session, _ input: String) -> String {
+    // modern: for the modern layout's page, where a channel's name is a link to it.
+    static func content(_ s: Session, _ input: String, modern: Bool = false) -> String {
         var slots: [String] = []
         func hold(_ html: String) -> String { slots.append(html); return "\u{1}\(slots.count - 1)\u{2}" }
 
@@ -372,7 +373,9 @@ enum MessageHtml {
         }
         text = sub(channelMention, text) { g in
             let c = s.findChannel(g[1])
-            return hold("<span class=\"mention\">#" + e(c.map { $0.name ?? s.title($0) } ?? "channel") + "</span>")
+            let label = "#" + e(c.map { $0.name ?? s.title($0) } ?? "channel")
+            if modern, let c { return hold("<a class=\"mention\" href=\"" + appLink("channel", c.id) + "\">" + label + "</a>") }
+            return hold("<span class=\"mention\">" + label + "</span>")
         }
         text = sub(customEmoji, text) { g in
             hold("<img class=\"e\" src=\"https://cdn.discordapp.com/emojis/" + (g[3] ?? "") + (g[1] == "a" ? ".gif" : ".png")
@@ -424,5 +427,32 @@ enum MessageHtml {
             pass += 1
         }
         return text
+    }
+
+    private static let marks = re("\\*\\*|__|~~|```|`")
+    private static let spaces = re("\\s+")
+
+    // A message as one line of plain text, for chat lists: names instead of mention codes, no
+    // formatting marks, spoilers covered.
+    static func plainText(_ s: Session, _ input: String) -> String {
+        var text = sub(spoiler, e(input)) { _ in "\u{2588}\u{2588}\u{2588}" }
+        text = sub(userMention, text) { g in "@" + e(s.name(g[1])) }
+        text = sub(roleMention, text) { _ in "@role" }
+        text = sub(channelMention, text) { g in "#" + e(s.findChannel(g[1]).map { $0.name ?? s.title($0) } ?? "channel") }
+        text = sub(customEmoji, text) { g in ":" + (g[2] ?? "") + ":" }
+        text = sub(marks, text) { _ in "" }
+        for (code, ch) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")] { text = text.replacingOccurrences(of: code, with: ch) }
+        return sub(spaces, text) { _ in " " }.trimmingCharacters(in: .whitespaces)
+    }
+
+    // True when the text is nothing but emoji (and spaces), at most 27 of them: Discord shows
+    // those big.
+    nonisolated static func onlyEmoji(_ text: String) -> Bool {
+        let marks = text.filter { !$0.isWhitespace }
+        return (1...27).contains(marks.count) && marks.allSatisfy { ch in
+            guard let first = ch.unicodeScalars.first, first.properties.isEmoji else { return false }
+            // Digits, # and * are emoji only as keycaps; signs like (c) only with the picture selector.
+            return first.properties.isEmojiPresentation || ch.unicodeScalars.contains { $0 == "\u{FE0F}" || $0 == "\u{20E3}" }
+        }
     }
 }

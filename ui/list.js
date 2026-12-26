@@ -22,7 +22,7 @@ const redrawRail = throttled(drawRail);
 // Drag an account up or down to reorder them. The others move out of its way as it passes.
 let dragging = null;
 function dragAccount(e) {
-  if (e.button || S.order.length < 2) return;
+  if (MAC || e.button || S.order.length < 2) return;   // the Mac app doesn't keep an order yet
   const me = e.currentTarget, from = e.clientY, before = S.order.join();
   const move = ev => {
     if (!dragging && Math.abs(ev.clientY - from) < 6) return;
@@ -45,14 +45,16 @@ const middle = e => { const r = e.getBoundingClientRect(); return r.top + r.heig
 
 function switchTo(key) {
   if (key === S.cur || !S.accounts.has(key)) return;
-  S.cur = key; UI.rows.clear(); searchFor('', true); closeChat(); drawRail(); drawSide(); drawChat();
+  S.cur = key; UI.rows.clear(); searchFor('', true); closeChat(); drawRail(); drawSide(); drawChat(); tellCurrent();
 }
+// The Mac's menu bar works on the account on screen.
+const tellCurrent = () => { if (MAC) quiet(host('current', S.cur)); };
 function accountMenu(e, a) {
   if (!a || !a.ready) return;
   showMenu(e, [['online', 'idle', 'dnd', 'invisible'].map(s => [STATUS[s], () => say('status', a.key, s), { on: a.status === s }]),
     null, ['Set a status message…', () => customStatus(a)], ['Share my game activity', () => say('shares', a.key, !a.shares), { on: a.shares }], ['My profile', () => showPerson(a, a.me)], null,
     ['Open saved files', () => host('savedAll', a.key)], ['Blocked users…', () => host('blocked', a.key)],
-    ['Sign out', async () => { if (await confirmBox('Sign out ' + person(a, a.me).name + '?', 'Buzzcord forgets this account on this PC. Saved files stay.', 'Sign out', true)) host('signOut', a.key); }, { danger: true }]].flatMap(x => x && Array.isArray(x[0]) ? x : [x]));
+    ['Sign out', async () => { if (await confirmBox('Sign out ' + person(a, a.me).name + '?', 'Buzzcord forgets this account on this ' + (MAC ? 'Mac' : 'PC') + '. Saved files stay.', 'Sign out', true)) host('signOut', a.key); }, { danger: true }]].flatMap(x => x && Array.isArray(x[0]) ? x : [x]));
 }
 function customStatus(a) {
   const i = h('input', { value: a.custom, maxlength: 128, placeholder: 'What’s on your mind?', 'aria-label': 'Status message' });
@@ -61,7 +63,7 @@ function customStatus(a) {
 
 // ---- Frame ----
 
-const searchBox = h('input', { type: 'search', placeholder: 'Search friends, chats, servers', 'aria-label': 'Search', spellcheck: 'false', title: 'Ctrl+K' });
+const searchBox = h('input', { type: 'search', placeholder: 'Search friends, chats, servers', 'aria-label': 'Search', spellcheck: 'false', title: keys('K') });
 const meBox = h('div.mebox'), tabs = h('div.tabs'), listBox = h('div.list', { tabindex: '-1' }), net = h('div.netstate', { role: 'status', hidden: true }), callBox = h('div.callbox', { hidden: true });
 
 function buildSide() {
@@ -72,7 +74,7 @@ function drawMe(a) {
   fill(meBox, h('button.mecard', { type: 'button', title: 'Your status', onclick: e => accountMenu(e, a) }, withDot(avatar(a.me, me.name, me.pic, 38), a.shown),
     h('span.mid', null, h('b.name', null, me.name), h('small.line', null, STATUS[a.shown] + (a.shown !== a.status ? ' (idle)' : '') + ', ' + (a.game ? line : line.toLowerCase() === 'set a status message' ? 'set a status message' : line)))),
     a.gameHidden && h('button.tag.bad', { type: 'button', title: 'Friends can’t see your game. Click to see why.', onclick: () => host('hiddenGame', a.key) }, 'Game hidden'),
-    h('span.bellwrap', null, iconBtn('bell', a.alerts ? 'Mentions and notifications, ' + a.alerts + ' new' : 'Mentions and notifications (Ctrl+M)', () => openInbox(a.alerts ? 'alerts' : a.unread ? 'unread' : 'mentions')), a.alerts ? h('span.badge.hot', null, a.alerts > 99 ? '99+' : a.alerts) : null));
+    h('span.bellwrap', null, iconBtn('bell', a.alerts ? 'Mentions and notifications, ' + a.alerts + ' new' : 'Mentions and notifications (' + keys('M', true) + ')', () => openInbox(a.alerts ? 'alerts' : a.unread ? 'unread' : 'mentions')), a.alerts ? h('span.badge.hot', null, a.alerts > 99 ? '99+' : a.alerts) : null));
 }
 const callIsIn = (a, id) => S.call && S.call.key === a.key && S.call.channel === id;
 
@@ -106,10 +108,11 @@ function chatRow(a, c, where) {
         c.request && h('span.tag', null, 'Request'), callIsIn(a, c.id) && h('span.tag.good', null, 'In call'), h('span.grow'), c.last && h('time', null, shortTime(timeOf(c.last)))),
       h('span.bot', null, h('span.line' + (p && !typing && !c.preview && p.active ? '.playing' : ''), null, line), badges(c))));
 }
+const isWatched = (a, id) => (a.watched || []).includes(id);
 function friendRow(a, id) {
   const p = person(a, id), dm = a.chats.find(c => c.kind === 'dm' && c.user === id), typing = dm && typingText(a, dm);
   return h('button.row.slim' + (dm && CV && CV.id === dm.id ? '.on' : '') + (dm && dm.unread ? '.unread' : ''), { type: 'button', 'data-id': 'f' + id, onclick: () => openPerson(a, id), oncontextmenu: e => personMenu(e, a, id) },
-    withDot(avatar(id, p.name, p.pic, 34), p.status), h('span.mid', null, h('span.name', null, p.name), h('span.line' + (p.active ? '.playing' : ''), null, typing ? h('span.typing', null, typing) : p.line || STATUS[p.status])), dm && badges(dm));
+    withDot(avatar(id, p.name, p.pic, 34), p.status), h('span.mid', null, h('span.top', null, h('span.name', null, p.name), isWatched(a, id) && h('span.muted', { title: 'You’re told when they sign in' }, icon('bell', 13))), h('span.line' + (p.active ? '.playing' : ''), null, typing ? h('span.typing', null, typing) : p.line || STATUS[p.status])), dm && badges(dm));
 }
 function requestRow(a, id, mine) {
   const p = person(a, id), act = (label, fn, cls) => btn(label, async ev => { ev.target.disabled = true; await say(fn, a.key, id).catch(() => { ev.target.disabled = false; }); }, cls);
@@ -132,7 +135,7 @@ function kept(key, what, make) {
 }
 const today = () => new Date().getDate();
 const keptChat = (a, c, tag, where) => kept(tag + c.id, [c, typingText(a, c), c.kind === 'dm' ? person(a, c.user) : c.kind === 'group' ? c.users.slice(0, 2).map(u => person(a, u).pic) : 0, CV && CV.id === c.id, callIsIn(a, c.id), today()], () => chatRow(a, c, where));
-const keptFriend = (a, id, tag) => { const dm = a.chats.find(c => c.kind === 'dm' && c.user === id); return kept(tag + id, [person(a, id), dm && [dm.unread, dm.mentions, dm.muted, typingText(a, dm), CV && CV.id === dm.id]], () => friendRow(a, id)); };
+const keptFriend = (a, id, tag) => { const dm = a.chats.find(c => c.kind === 'dm' && c.user === id); return kept(tag + id, [person(a, id), isWatched(a, id), dm && [dm.unread, dm.mentions, dm.muted, typingText(a, dm), CV && CV.id === dm.id]], () => friendRow(a, id)); };
 
 // ---- The list ----
 
@@ -158,7 +161,9 @@ const secHead = (id, name, note, closed, fresh) => h('button.sec', { type: 'butt
 
 function drawSide() {
   const a = acc(); if (!a) return fill(listBox, h('p.empty', null, 'Signing in…'));
-  net.hidden = a.ready && a.connected; net.textContent = a.connected ? 'Getting your chats…' : a.conn || 'Connecting…';
+  const paused = a.ready && a.connected && S.settings.paused;
+  net.hidden = a.ready && a.connected && !paused;
+  if (paused) fill(net, paused + ' ', btn('Resume', () => quiet(host('set', 'pause', '0').then(r => { S.settings = r; drawSide(); })), 'link')); else net.textContent = a.connected ? 'Getting your chats…' : a.conn || 'Connecting…';
   if (!a.ready) { fill(tabs); fill(meBox); return fill(listBox, h('p.empty', null, 'Signing in…')); }
   drawMe(a);
   const server = !UI.query && UI.server.get(a.key), top = listBox.scrollTop, focus = listBox.contains(document.activeElement) && document.activeElement.dataset.id;
@@ -194,7 +199,7 @@ async function openServer(a, id) {
   UI.server.set(a.key, id); if (UI.query) searchFor('', true);
   listBox.scrollTop = 0; drawSide();
   const start = await host('guild', a.key, id).catch(() => null);
-  if (UI.server.get(a.key) !== id || S.cur !== a.key || CV !== was || innerWidth <= 760) return;
+  if (MAC || UI.server.get(a.key) !== id || S.cur !== a.key || CV !== was || innerWidth <= 760) return;
   if (start) openChat(a.key, start); else closeChat();
 }
 function leaveServer(a) { UI.server.delete(a.key); quiet(host('guild', a.key, null)); listBox.scrollTop = 0; drawSide(); }
@@ -279,6 +284,7 @@ function personMenu(e, a, id, guild, c) {
     t && !me && h('label.mi', null, h('span', null, 'Volume'), h('input', { type: 'range', min: '0', max: '200', value: t.volume, oninput: ev => host('volume', id, ev.target.value) })),
     ...(me ? [] : [null, rel === 0 && ['Add friend', () => say('accept', a.key, id).then(() => toast('Friend request sent.'))], rel === 3 && ['Accept friend request', () => say('accept', a.key, id)], rel === 4 && ['Cancel friend request', () => say('remove', a.key, id)],
       c && !c.pinned && ['Remove from Recent', () => { if (CV && CV.id === c.id) closeChat(); say('closeDm', a.key, c.id); }],
+      rel === 1 && a.watched && ['Tell me when they sign in', () => say('watch', a.key, id, !isWatched(a, id)), { on: isWatched(a, id) }],
       rel === 1 && ['Remove friend', async () => { if (await confirmBox('Remove ' + person(a, id).name + '?', 'They won’t be told, and you can add them again later.', 'Remove friend', true)) say('remove', a.key, id); }, { danger: true }],
       rel === 2 ? ['Unblock', () => say('unblock', a.key, id)] : ['Block…', block, { danger: true }]])].filter(x => x !== false && x !== undefined));
 }

@@ -1,6 +1,6 @@
 <h1><img src="assets/buzzcord-modern.svg" alt="" width="40" align="center"> Buzzcord</h1>
 
-**A lightweight messenger for Discord.** On Windows, choose the modern layout, with everything in one
+**A lightweight messenger for Discord.** Choose the modern layout, with everything in one
 window, or the classic one, with a buddy list and an IM window per chat. Several accounts at once, rich
 presence on all of them, BUZZ!, and voice and video calls.
 
@@ -27,7 +27,7 @@ presence on all of them, BUZZ!, and voice and video calls.
 </details>
 
 The classic layout is the default. **Options > Switch to the modern layout** changes it, and
-**Settings > Look** switches back. The Mac app has the classic look.
+**Settings > Look** switches back, on Windows and on the Mac.
 
 > [!WARNING]
 > **Buzzcord is unofficial.** It isn't made, endorsed or supported by Discord Inc. Discord's Terms of
