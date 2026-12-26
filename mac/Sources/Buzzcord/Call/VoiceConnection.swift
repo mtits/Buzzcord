@@ -41,7 +41,7 @@ final class VoiceConnection: @unchecked Sendable {
     var onReady: (() -> Void)?                        // audio can flow
     var onClosed: ((Int) -> Void)?                    // over for good (voice gateway close code, 0 for the network, -1 for silence): a new session is needed
     var onOpus: ((UInt64, UInt16, Data) -> Void)?     // user, RTP sequence, Opus frame
-    var onSpeaking: ((UInt64, Bool) -> Void)?
+    var onSpeaking: ((UInt64, Bool) -> Void)?         // op 5, which doesn't mean they can be heard
     var onUserLeft: ((UInt64) -> Void)?
     var onPing: ((Int) -> Void)?
     var onKeysChanged: (() -> Void)?                  // the encryption's state
@@ -394,6 +394,7 @@ final class VoiceConnection: @unchecked Sendable {
         }
         let type = packet[1] & 0x7F
         if let video, type == VideoSender.type || type == VideoSender.repairType {
+            guard video.isWanted else { return }   // no window shows it: don't even decrypt it
             guard let (seq, from, payload) = VoiceConnection.openRtp(key, packet) else { transportFailed += 1; return }
             video.receive(RtpPacket(ssrc: from, timestamp: VoiceConnection.readU32(packet, 4), seq: seq, type: type, marker: packet[1] & 0x80 != 0, payload: payload))
             return

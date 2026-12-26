@@ -188,7 +188,8 @@ final class VoiceCallTests: XCTestCase {
         try check(DaveSession.fromBigEndian(kpMine.leafNode.credential.identity) == me, "key package identity")
 
         // Before the group exists, audio goes out with transport encryption only, and a camera not at all.
-        let state = try server.expect(12), quiet = try server.expect(5)
+        let state = try server.expect(12), wants = try server.expect(15), quiet = try server.expect(5)
+        try check(wants.long("any", -1) == 100, "asked the voice server to hold things back; that silences people")
         try check(state.long("video_ssrc", -1) == 0 && quiet.long("speaking", -1) == 0, "the video state has to be sent before any media")
         conn.setSpeaking(true)
         let sp = try server.expect(5)

@@ -87,7 +87,6 @@ final class VoiceCall: ObservableObject {
     @Published var meTalking = false
     @Published private(set) var tick = 0   // speaking indicators and DAVE state
 
-    private var speaking: Set<UInt64> = []
     private(set) var conn: VoiceConnection?
     private(set) lazy var video = CallVideo(self)
     private let onAir = OSAllocatedUnfairLock<VoiceConnection?>(initialState: nil)   // conn, for the audio thread
@@ -122,10 +121,12 @@ final class VoiceCall: ObservableObject {
         return list
     }
 
+    // Their sound is playing here. Not Discord's own "speaking" message: that comes once when they
+    // join and stays, so everyone looked like they were talking even when nothing could be heard.
     func isSpeaking(_ userId: String) -> Bool {
         if userId == session.me?.id { return meTalking && !muted }
         guard let u = UInt64(userId) else { return false }
-        return speaking.contains(u) || (audio?.isPlaying(u) ?? false)
+        return pretendTalking.contains(u) || (audio?.isPlaying(u) ?? false)
     }
 
     // MARK: - staying connected
@@ -191,11 +192,12 @@ final class VoiceCall: ObservableObject {
 
     // The demo's call: it looks connected and reaches nobody.
     private var pretendCode: String?
+    private var pretendTalking: Set<UInt64> = []
     var pretending: Bool { pretendCode != nil }
 
     func pretend(_ code: String, talking: Set<UInt64>) {
         pretendCode = code
-        speaking = talking
+        pretendTalking = talking
         ready = true
         state = "Voice connected"
         pingMs = 24
@@ -208,7 +210,6 @@ final class VoiceCall: ObservableObject {
         video.wires.set { $0.camera = c }
         ready = false
         online = false
-        speaking.removeAll()
     }
 
     // Connects to a voice server, instead of the one we had if any.
@@ -244,8 +245,7 @@ final class VoiceCall: ObservableObject {
             v.onChanged = { now { $0.changed() } }
         }
         c.onPing = { ms in now { $0.pingMs = ms } }
-        c.onSpeaking = { u, on in now { if on { $0.speaking.insert(u) } else { $0.speaking.remove(u) }; $0.tick += 1 } }
-        c.onUserLeft = { [audio] u in audio?.removeUser(u); now { $0.speaking.remove(u); $0.tick += 1 } }
+        c.onUserLeft = { [audio] u in audio?.removeUser(u); now { $0.tick += 1 } }
         c.onKeysChanged = { now { $0.tick += 1 } }
         use(c)
         c.start()
@@ -264,7 +264,7 @@ final class VoiceCall: ObservableObject {
             describeAudio()
         }
         VoiceManager.sound("Tink")
-        // Speaking rings come from the audio as well as op 5; refresh them a few times a second.
+        // Speaking rings come from the audio; refresh them a few times a second.
         poll = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick += 1 }
         }

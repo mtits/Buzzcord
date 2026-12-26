@@ -1,5 +1,6 @@
 import AppKit
 import CoreVideo
+import os
 import XCTest
 @testable import Buzzcord
 
@@ -75,13 +76,17 @@ final class CallWindowTests: XCTestCase {
             says(d, ["self_video": false])
             try await until("their tile kept its picture", 3) { stage.pictures[.camera("200")] == nil }
 
-            // Closing the window: our camera goes off, nothing more is asked for, and the call stays.
+            // Closing the window: our camera goes off, theirs is dropped, and the call stays. The voice
+            // server isn't told to send less, because that silences people.
             window.close()
-            try await until("video is still asked for with the window closed", 3) { d.voice.seen.asks.last?.long("any", -1) == 0 }
             try check(!call.cameraOn && !call.session.selfVideo && FakeDiscord.up(call) && CallWindow.current == nil, "closing the window")
-            let after = them.pictures
+            try await Task.sleep(nanoseconds: 200_000_000)
+            let after = them.pictures, used = OSAllocatedUnfairLock(initialState: 0)
+            call.video.wires.set { $0.onPicture = { _, _, _, _ in used.withLock { $0 += 1 } } }
             try await Task.sleep(nanoseconds: 500_000_000)
             try check(them.pictures <= after + 3, "pictures still go out with the window closed")
+            try check(used.withLock { $0 } == 0, "their video is still used with the window closed")
+            try check(d.voice.seen.asks.allSatisfy { $0.long("any", -1) == 100 }, "asked the voice server to hold things back: \(d.voice.seen.asks)")
         }
     }
 

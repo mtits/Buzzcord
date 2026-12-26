@@ -203,6 +203,9 @@ final class FakeVoice: @unchecked Sendable {
     func dropRoom(_ room: String) { on { for c in clients where c.room == room && c.user == "100" { c.ws.forceCancel() } } }
     func close(_ code: Int) { on { if let open { close(open, code) } } }
 
+    // Something the voice server says to the call.
+    func say(_ op: Int, _ d: JObj) { on { if let open { text(open, op, d) } } }
+
     private func close(_ c: NWConnection, _ code: Int) {
         let meta = NWProtocolWebSocket.Metadata(opcode: .close)
         meta.closeCode = .privateCode(UInt16(code))

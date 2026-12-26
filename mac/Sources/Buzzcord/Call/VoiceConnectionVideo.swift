@@ -57,16 +57,27 @@ final class VideoLine: @unchecked Sendable {
         line.send(12, sendingState ?? ["audio_ssrc": Int(line.ssrc), "video_ssrc": 0, "rtx_ssrc": 0, "streams": [Any]()])
     }
 
-    private func sendWants() { line.send(15, ["any": want ? 100 : 0]) }
+    // Always everything. "any" covers voice too: with 0 while no window showed video, the server
+    // soon stopped sending people's voices as well (seen on Windows, 2026-12-25).
+    private func sendWants() { line.send(15, ["any": 100]) }
 
-    // Receive other people's video or not (it isn't sent to us while no window shows it).
+    // Use other people's video or not. It still arrives while no window shows it, and is dropped.
     func want(_ on: Bool) {
         if on == want { return }
         want = on
-        if line.isReady { sendWants() }
-        if on { for r in receivers.values { r.restart(Date()) } }
+        if on {
+            // Start clean: what was dropped meanwhile isn't lost, so it shouldn't be asked for again.
+            for (ssrc, old) in receivers {
+                let r = receiver(old.user, ssrc)
+                receivers[ssrc] = r
+                r.restart(Date())
+            }
+        }
         setTimer()
     }
+
+    // Whether arriving video is worth decrypting.
+    var isWanted: Bool { want }
 
     // MARK: - sending
 
