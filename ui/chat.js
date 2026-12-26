@@ -253,6 +253,7 @@ const composer = { text: h('textarea', { rows: '1', 'aria-label': 'Message', spe
 const head = h('header.chead');
 
 function drawChat() {
+  if (!CV && !S.order.length && !MAC) return fill($('#main'), h('div.welcome', null, icon('people', 46), h('h1', null, 'No account yet'), h('p', null, 'Sign in with your Discord account to start.'), btn('Sign in', signInDialog, 'primary')));
   if (!CV) return fill($('#main'), h('div.welcome', null, icon('chat', 46), h('h1', null, 'Pick a chat'), h('p', null, 'Friends, groups and servers are all in the list on the left. Press ' + keys('K') + ' to jump to one by name.'), btn('Unread messages', () => host('do', 'unread'))));
   composer.text.value = drafts.get(CV.a + CV.id) || '';
   fill($('#main'), head, h('div.scrollwrap', null, CV.scroller, CV.jump), composer.top, composer.hint, composer.bar);

@@ -7,7 +7,7 @@ on('accounts', keys => {
   for (const k of keys) if (!S.accounts.has(k)) S.accounts.set(k, { key: k, ready: false });
   if (CV && !keys.includes(CV.a)) closeChat();
   if (!keys.includes(S.cur)) { S.cur = keys[0] || null; UI.rows.clear(); tellCurrent(); }
-  drawRail(); drawSide();
+  drawRail(); drawSide(); if (!CV) drawChat();
 });
 on('state', a => {
   if (!S.accounts.has(a.key)) return;

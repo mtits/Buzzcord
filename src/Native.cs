@@ -162,6 +162,12 @@ namespace Buzzcord
             catch (Exception) { }
         }
 
+        // Windows 11's rounded corners and shadow, also for a window without a frame.
+        public static void RoundCorners(IntPtr hwnd)
+        {
+            try { int v = 2; DwmSetWindowAttribute(hwnd, 33, ref v, 4); } catch (Exception) { }   // DWMWA_WINDOW_CORNER_PREFERENCE
+        }
+
         // Dark scrollbars (and borders) for standard controls.
         public static void SetControlTheme(IntPtr hwnd, bool dark)
         {

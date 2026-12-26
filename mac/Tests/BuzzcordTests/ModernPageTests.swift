@@ -443,7 +443,7 @@ final class ModernPageTests: XCTestCase {
                 if let r = Range(hit.range(at: 1), in: text) { into.insert(String(text[r])) }
             }
         }
-        for name in ModernPage.files where name.hasSuffix(".js") {
+        for name in ModernPage.files where name.hasSuffix(".js") && name != "windows.js" {   // that one is Windows only so far
             let text = try String(contentsOf: ModernTests.ui.appendingPathComponent(name), encoding: .utf8)
             try find(#"\b(?:host|say|do_)\('(\w+)'"#, text, &functions)
             try find(#"\bhostWith\(\[[^\]]*\], '(\w+)'"#, text, &functions)                              // dropped files
@@ -459,7 +459,7 @@ final class ModernPageTests: XCTestCase {
                 try find(#"(\w+): \(\) =>"#, String(text[table.upperBound..<end.lowerBound]), &acts)
             }
         }
-        functions.subtract(["about", "order"])   // Windows only so far: the page asks MAC first
+        functions.subtract(["about", "order", "picture", "pictures"])   // Windows only so far: the page asks MAC first
         XCTAssertEqual(functions, Set(AppCall.allCases.map(\.rawValue) + AccountCall.allCases.map(\.rawValue) + ChatCall.allCases.map(\.rawValue)))
         XCTAssertEqual(settings, Set(ModernSetting.allCases.map(\.rawValue)))
         XCTAssertEqual(commands, Set(Doing.allCases.map(\.rawValue)))

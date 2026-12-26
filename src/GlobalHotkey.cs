@@ -151,7 +151,7 @@ namespace Buzzcord
             {
                 int err = Marshal.GetLastWin32Error();
                 Problem = err == 1409
-                    ? c + " is already used by another app, so the buddy list shortcut is off. Pick another in Options > Buddy list shortcut."
+                    ? c + " is already used by another app, so the shortcut is off. Pick another in " + (ModernForm.Chosen ? "Settings > General > Keyboard shortcut." : "Options > Buddy list shortcut.")
                     : "Windows wouldn't register " + c + " (error " + err + ").";
                 Program.Log("hotkey: " + Problem);
                 return false;

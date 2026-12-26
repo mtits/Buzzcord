@@ -180,7 +180,7 @@ namespace Buzzcord
             {
                 if (IsDisposed) return;
                 Program.Log("call window: " + ex);
-                MessageBox.Show(this, "Video needs Microsoft Edge WebView2, and it didn't start:\n" + ex.GetBaseException().Message + "\n\nThe call goes on without video. If this keeps happening, restart the PC.", "Buzzcord");
+                var shown = AppContext.Tell(this, "Video needs Microsoft Edge WebView2, and it didn't start:\n" + ex.GetBaseException().Message + "\n\nThe call goes on without video. If this keeps happening, restart the PC.");
                 Close();
             }
         }

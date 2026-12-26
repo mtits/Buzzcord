@@ -17,7 +17,8 @@ namespace Buzzcord
         readonly BuddyListForm from;
         readonly string channelId, messageId, title;
         readonly TextBox box = new TextBox();
-        readonly Button reply = new Button { Text = "Reply" };
+        readonly Button reply = new FlatButton { Text = "Reply", Primary = true };
+        readonly bool flat = Flat.On;
         readonly Timer closeTimer = new Timer { Interval = 12000 };
         bool sending;
 
@@ -39,6 +40,13 @@ namespace Buzzcord
             var header = new Panel { Dock = DockStyle.Top, Height = 26, Cursor = Cursors.Hand };
             header.Paint += (s, e) =>
             {
+                if (flat)
+                {
+                    using (var logo = Icons.AppBitmap(Dpi.S(20))) e.Graphics.DrawImage(logo, Dpi.S(14), Dpi.S(12), logo.Width, logo.Height);
+                    using (var f = Flat.Font(10f, true))
+                        TextRenderer.DrawText(e.Graphics, (account != null ? account + ": " : "") + title, f, new Rectangle(Dpi.S(42), Dpi.S(10), header.Width - Dpi.S(80), Dpi.S(24)), Flat.Ink, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter);
+                    return;
+                }
                 Icons.FillHeader(e.Graphics, header.ClientRectangle);
                 e.Graphics.DrawImage(Icons.Status("online", Dpi.S(16)), Dpi.R(6, 5, 16, 16));
                 var fmt = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter };
@@ -71,8 +79,8 @@ namespace Buzzcord
             box.HandleCreated += (s, e) => Native.SetCueBanner(box, "Type a reply and press Enter");
 
             var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 34, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(4, 2, 4, 2) };
-            var openButton = new Button { Text = "Open", AutoSize = true };
-            var read = new Button { Text = "Mark as Read", AutoSize = true };
+            var openButton = new FlatButton { Text = "Open", AutoSize = true };
+            var read = new FlatButton { Text = "Mark as Read", AutoSize = true };
             reply.AutoSize = true;
             reply.Click += (s, e) => SendReply();
             read.Click += (s, e) => { MarkRead(); Close(); };
@@ -83,9 +91,29 @@ namespace Buzzcord
             Controls.Add(buttons);
             Controls.Add(message);
             Controls.Add(header);
+            if (flat)
+            {
+                Size = new Size(360, 176);
+                Font = Flat.Font(9.5f);
+                header.Height = 40;
+                close.Size = new Size(38, 40);
+                close.Font = Flat.Font(13f);
+                message.Height = 50;
+                message.Padding = new Padding(13, 2, 13, 0);
+                box.SetBounds(15, 95, 330, box.Height);
+                buttons.Height = 52;
+                buttons.Padding = new Padding(9, 6, 9, 8);
+                foreach (Button b in buttons.Controls)
+                {
+                    b.AutoSize = false;
+                    b.Font = Flat.Font(9f, true);
+                    b.Size = new Size(b == read ? 112 : 76, 32);
+                }
+            }
             Dpi.Fit(this);
             Padding = new Padding(1);   // the 1 px border stays 1 px
-            Theme.Apply(this);
+            if (flat) { box.BorderStyle = BorderStyle.FixedSingle; Flat.Attach(this); }
+            else Theme.Apply(this);
 
             // Stays while you're pointing at it or typing; otherwise goes after 12 seconds.
             closeTimer.Tick += (s, e) =>
@@ -111,7 +139,7 @@ namespace Buzzcord
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            using (var pen = new Pen(Theme.Border)) e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+            using (var pen = new Pen(flat ? Flat.Line : Theme.Border)) e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
         }
 
         public static void Show(BuddyListForm from, string title, string text, string channelId, string messageId, string account)
@@ -178,8 +206,7 @@ namespace Buzzcord
                 Program.Log("quick reply: " + ex.Message);
                 Close();
                 // Nothing typed is lost: the alert says what failed and shows the text.
-                MessageBox.Show("Your reply to " + title + " wasn't sent.\n\n" + ex.Message + "\n\nWhat you typed:\n" + text,
-                    "Buzzcord", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                var shown = AppContext.Tell(null, "Your reply to " + title + " wasn't sent.\n\n" + ex.Message + "\n\nWhat you typed:\n" + text);
             }
         }
 

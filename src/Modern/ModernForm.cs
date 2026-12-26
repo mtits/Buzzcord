@@ -16,7 +16,7 @@ namespace Buzzcord
     // exe). The page asks for things by name (Call below) and is told what changed; it never gets
     // the token, a file path, or a way to reach Discord except through this class. The buddy
     // lists stay alive but hidden: they still do alerts, auto-save, the archive and ringing.
-    public class ModernForm : Form
+    public partial class ModernForm : Form
     {
         const string Origin = "https://app.buzzcord.example/";
         internal const string Pictures = "https://cdn.discordapp.com https://media.discordapp.net https://images-ext-1.discordapp.net https://images-ext-2.discordapp.net";
@@ -86,6 +86,7 @@ namespace Buzzcord
                 Favorites.Changed -= one;
                 Notifier.HistoryChanged -= one;
                 push.Dispose();
+                CloseWindows();
                 LeaveChat();
                 while (accounts.Count > 0) { accounts[0].Undo(); accounts.RemoveAt(0); }
             };
@@ -268,6 +269,7 @@ namespace Buzzcord
             bool now = Visible && WindowState != FormWindowState.Minimized;
             if (now == pageShowing) return;
             pageShowing = now;
+            if (!now) StopMic();
             try
             {
                 if (view.CoreWebView2 != null)
@@ -476,6 +478,7 @@ namespace Buzzcord
                     if (pendingInbox != null) Event("inbox", pendingInbox);
                     pendingKey = pendingChannel = null;
                     pendingInbox = null;
+                    AskAgain();
                     return Json.O("settings", SettingsNow(), "dark", Theme.IsDark);
                 case "log": Program.Log("modern page: " + (str(0) ?? "").Substring(0, Math.Min(400, (str(0) ?? "").Length))); return true;
                 case "openUrl": OpenWeb(str(0)); return true;
@@ -499,6 +502,9 @@ namespace Buzzcord
                 case "volume": if (VoiceManager.Current != null) VoiceManager.Current.SetVolume(str(0), Math.Max(0, Math.Min(200, int.Parse(str(1))))); return true;
             }
 
+            var own = await CallWindows(fn, args);
+            if (own != NotMine) return own;
+
             // Everything else is about one account.
             var a = accounts.Find(x => x.Session.TokenKey == str(0));
             if (a == null) throw new InvalidOperationException("That account isn't signed in anymore.");
@@ -513,7 +519,7 @@ namespace Buzzcord
                     return id != null && s.Guilds.TryGetValue(id, out into) ? ModernModel.StartChannel(s, into) : null;
                 case "order":
                     var keys = new List<string>();
-                    for (int i = 0; i < args.Count; i++) keys.Add(str(i));
+                    for (int i = 1; i < args.Count; i++) keys.Add(str(i));   // args[0] is the account on screen, not part of the order
                     app.OrderAccounts(keys);
                     Func<Account, int> place = x => app.Windows.IndexOf(x.Window);
                     accounts.Sort((x, y) => place(x).CompareTo(place(y)));
@@ -541,12 +547,14 @@ namespace Buzzcord
                 case "clearAlerts": Notifier.Clear(s); return true;
                 case "readUnread": UnreadForm.MarkRead(s, id, null); return true;
                 case "pinServer": Favorites.SetServerPinned(s, id, yes(2)); return true;
-                case "blocked": BlockedForm.Open(s); return true;
                 case "savedAll": BuddyListForm.OpenFolder(Path.Combine(Settings.SaveFolder, AutoSaver.Clean(s.Me != null ? s.Me.Username : ""))); return true;
                 case "signOut": BeginInvoke((Action)(() => app.RemoveAccount(a.Window, "signed out from the modern layout"))); return true;
                 case "person": return Person(s, id, await PresenceManager.AppIconUrl(AppOf(s, id)));
                 case "about": return await About(s, id, str(2));
-                case "profile": ProfileForm.Open(s, id, str(2)); return true;
+                case "picture": ProfileForm.OpenPicture(s, id); return true;
+                case "pictures": BuddyListForm.OpenFolder(ProfileForm.PictureFolder(s, s.GetUser(id))); return true;
+                case "game":   // on or off one of my own game lists; answers with what went wrong, if anything
+                    return await GameBoard.Update(s, id, str(2), yes(3));
                 case "dm": return ModernModel.Chat(s, await s.OpenDm(id), a.Previews);
                 case "add": await s.SendFriendRequest(id); return true;
                 case "accept": await s.AddOrAcceptFriend(id, "Friends"); return true;
@@ -615,7 +623,7 @@ namespace Buzzcord
             return SettingsNow();
         }
 
-        // Buzzcord's own windows, shared with the classic layout.
+        // What isn't a question the page waits for.
         void Do(string what)
         {
             switch (what)
@@ -623,13 +631,7 @@ namespace Buzzcord
                 case "classic": app.SetLayout(false); break;
                 case "addAccount": app.AddAccount(); break;
                 case "unread": UnreadForm.Open(app); break;
-                case "voice": using (var f = new VoiceSettingsForm()) f.ShowDialog(this); break;
-                case "arrange": ArrangeGroupsForm.Open(this); break;
-                case "hotkey": using (var f = new HotkeyForm()) f.ShowDialog(this); break;
                 case "update": app.CheckForUpdates(true); break;
-                case "donate": DonateForm.Open(this); break;
-                case "about": AboutForm.Open(this); break;
-                case "presence": MessageBox.Show(this, app.RpcStatus(), "Buzzcord"); break;
                 case "log": BuddyListForm.OpenFolder(Settings.Folder); break;
                 case "saveFolder":
                     using (var d = new FolderBrowserDialog { SelectedPath = Settings.SaveFolder, Description = "Where should Buzzcord save files from DMs?" })
@@ -653,6 +655,7 @@ namespace Buzzcord
             o["relation"] = s.Relationships.TryGetValue(id, out rel) ? rel : 0;
             o["me"] = s.Me != null && id == s.Me.Id;
             o["activity"] = ModernModel.Activity(s, id, icon);
+            o["app"] = AppOf(s, id);
             o["since"] = Snowflake.Time(id).ToString("MMMM d, yyyy");
             return o;
         }
@@ -668,6 +671,7 @@ namespace Buzzcord
                 return Json.O("problem", ProfileForm.Problem(ex));
             }
             if (p == null) return Json.O("problem", "Discord sent an empty profile.");
+            var pictures = ProfileForm.SavePictures(s, id, guildId, p);   // logs its own failures
             await GameBoard.FetchAll(new List<string>(GameBoard.GameIds(p.Arr("widgets"))));
             return ModernModel.About(s, p, id, guildId);
         }
