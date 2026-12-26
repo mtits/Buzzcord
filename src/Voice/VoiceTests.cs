@@ -305,7 +305,11 @@ namespace Buzzcord
                 foreach (var id in others) s.Inject("VOICE_STATE_UPDATE", Json.O("user_id", id, "channel_id", "914", "guild_id", "900", "session_id", "x" + id));
                 Assert(call.Securing, "someone joined and there are no keys yet, but it doesn't say so");
                 server.SendJson(5, Json.O("user_id", "200", "ssrc", 99L, "speaking", 1L));
-                for (int i = 0; i < 100 && !call.IsSpeaking("200"); i++) Thread.Sleep(50);
+                Assert(server.Expect(15).Long("any") == 100, "asked the voice server to hold things back; that silences people");
+                Thread.Sleep(200);
+                Assert(!call.IsSpeaking("200"), "looks like talking, but there's no sound from them");
+                for (ushort i = 1; i <= 3; i++) call.AudioForTest.Receive(200, i, AudioEngine.SilenceFrame);
+                call.AudioForTest.Mix();
                 Assert(call.IsSpeaking("200"), "speaking indicator");
                 call.SetDeafened(true);
                 Assert(call.Deafened && call.Muted, "deafen should also mute");
@@ -359,7 +363,7 @@ namespace Buzzcord
                 Assert(DaveSession.FromBigEndian(kpMine.LeafNode.Credential.Identity) == me, "key package identity");
 
                 // Before the group exists, audio goes out with transport encryption only.
-                Assert(server.Expect(12).Long("video_ssrc") == 0 && server.Expect(5).Long("speaking") == 0, "the video state has to be sent before any media");
+                Assert(server.Expect(12).Long("video_ssrc") == 0 && server.Expect(15).Long("any") == 100 && server.Expect(5).Long("speaking") == 0, "the video state has to be sent before any media");
                 conn.SetSpeaking(true);
                 var sp = server.Expect(5);
                 Assert(sp.Long("speaking") == 1 && sp.Long("ssrc") == 777, "speaking: " + Json.Write(sp));

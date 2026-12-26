@@ -74,7 +74,8 @@ namespace Buzzcord
         public bool Muted, Deafened, MeTalking;
         public event Action Changed;   // UI thread
 
-        readonly HashSet<ulong> speaking = new HashSet<ulong>();
+        string fakeSpeaker;
+        internal AudioEngine AudioForTest { get { return audio; } }
         readonly SynchronizationContext ui;
         VoiceConnection conn;
         AudioEngine audio;
@@ -97,7 +98,7 @@ namespace Buzzcord
             testConnected = true;
             State = "Voice connected";
             PingMs = 38;
-            lock (speaking) speaking.Add(ulong.Parse(speakingUser));
+            fakeSpeaker = speakingUser;
         }
         public bool Encrypted { get { return conn != null && conn.Dave.ProtocolVersion > 0 && conn.Dave.Established; } }
         // Connected, but the end-to-end group isn't set up yet: no one can hear anyone until it is.
@@ -126,13 +127,14 @@ namespace Buzzcord
             }
         }
 
+        // Their sound is playing here. Not Discord's own "speaking" message: that comes once when they
+        // join and stays, so everyone looked like they were talking even when nothing could be heard.
         public bool IsSpeaking(string userId)
         {
             if (Session.Me != null && userId == Session.Me.Id) return MeTalking && !Muted;
             ulong u;
             if (!ulong.TryParse(userId, out u)) return false;
-            lock (speaking) if (speaking.Contains(u)) return true;
-            return audio != null && audio.IsPlaying(u);
+            return userId == fakeSpeaker || audio != null && audio.IsPlaying(u);
         }
 
         void Post(Action a)
@@ -172,6 +174,7 @@ namespace Buzzcord
                 }
                 audio.FrameReady += f => { var c = conn; if (c != null) c.SendOpus(f); };
                 audio.TransmittingChanged += t => { var c = conn; if (c != null) c.SetSpeaking(t); Post(() => { MeTalking = t; Raise(); }); };
+                audio.PlayingChanged += () => Post(() => { if (!ended) Raise(); });
                 audio.DevicesChanged += problem => Post(() => { if (ended) return; Error = problem; Raise(); });
                 int mine = ++line;
                 var found = await Session.JoinVoice(GuildId, ChannelId, Muted, Deafened, () => !ended && mine == line).ConfigureAwait(true);
@@ -196,7 +199,6 @@ namespace Buzzcord
         {
             int mine = ++line;
             if (conn != null) conn.Stop();
-            lock (speaking) speaking.Clear();
             server = to;
             var c = new VoiceConnection(to.Endpoint, to.ServerId, ulong.Parse(Session.Me.Id), ulong.Parse(ChannelId), to.SessionId, to.Token, videoRefused ? null : "video");
             Action<Action> now = a => Post(() => { if (!ended && mine == line) a(); });
@@ -218,8 +220,7 @@ namespace Buzzcord
             c.StateChanged += st => now(() => { State = st == "Connected" ? "Voice connected" : readyAt == DateTime.MinValue ? st : "Reconnecting..."; Raise(); });
             c.Closed += code => now(() => { if (!up && code >= 4000) VideoFailed(); Lost(code); });
             c.Ping += ms => now(() => { PingMs = ms; Raise(); });
-            c.Speaking += (u, on) => { lock (speaking) { if (on) speaking.Add(u); else speaking.Remove(u); } now(Raise); };
-            c.UserLeft += u => { audio.RemoveUser(u); lock (speaking) speaking.Remove(u); now(Raise); };
+            c.UserLeft += u => { audio.RemoveUser(u); now(Raise); };
             c.Dave.StateChanged += () => now(Raise);
             conn = c;
             c.Start();
@@ -333,11 +334,12 @@ namespace Buzzcord
         }
 
         // Settings changed while in the call.
-        public void ApplySettings()
+        // devices: a different mic or speakers, so open them again (a short gap in the call).
+        public void ApplySettings(bool devices = true)
         {
             if (audio == null) return;
             VoiceManager.Apply(audio);
-            if (VoiceManager.OpenDevices && Connected) audio.Start(VoiceManager.InputDevice, VoiceManager.OutputDevice);
+            if (devices && VoiceManager.OpenDevices && Connected) audio.Start(VoiceManager.InputDevice, VoiceManager.OutputDevice);
             Raise();
         }
 

@@ -24,6 +24,7 @@ namespace Buzzcord
 
         public event Action<byte[]> FrameReady;             // Opus frame to send (capture thread)
         public event Action<bool> TransmittingChanged;      // start/stop talking (capture thread)
+        public event Action PlayingChanged;                 // someone became audible, or went quiet (playback thread)
         public event Action<float> InputLevel;              // dBFS of each frame, for a meter
 
         readonly OpusEncoder encoder;
@@ -192,13 +193,17 @@ namespace Buzzcord
             var mix = new int[FrameSamples * 2];
             List<PlaybackStream> list;
             lock (streams) list = new List<PlaybackStream>(streams.Values);
+            bool changed = false;
             foreach (var s in list)
             {
+                bool was = s.Playing;
                 var pcm = s.Next();
+                changed |= was != s.Playing;
                 if (pcm == null || Deafened) continue;
                 float v = s.Volume;
                 for (int i = 0; i < mix.Length; i++) mix[i] += (int)(pcm[i] * v);
             }
+            if (changed && PlayingChanged != null) PlayingChanged();
             var output = new short[mix.Length];
             for (int i = 0; i < mix.Length; i++) output[i] = (short)Math.Max(short.MinValue, Math.Min(short.MaxValue, mix[i]));
             return output;
