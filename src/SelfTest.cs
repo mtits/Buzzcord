@@ -48,6 +48,9 @@ namespace Buzzcord
             Check("Message archive", ArchiveTest);
             Check("Unfriend detection", UnfriendTest);
             Check("Group order", GroupOrderTest);
+            Check("Accepting a friend request, captcha included", AcceptFriendTest);
+            Check("The channel a server opens on", StartChannelTest);
+            Check("Modern layout: a full profile", AboutTest);
             Check("Playing now: friends in a game, by game", PlayingGroupTest);
             Check("Modern layout: what the page is told", ModernModelTest);
             Check("Modern layout: messages, escaped", ModernMessageTest);
@@ -224,9 +227,9 @@ namespace Buzzcord
             }
         }
 
-        static Session FakeSession()
+        static Session FakeSession(string token = "MTIzNDU2Nzg5.fake.token")
         {
-            var s = new Session("MTIzNDU2Nzg5.fake.token");
+            var s = new Session(token);
             s.Inject("READY", Json.ParseObj(@"{
                 ""session_id"":""x"",
                 ""user"":{""id"":""100"",""username"":""marc"",""global_name"":""Marc"",""avatar"":null,""discriminator"":""0""},
@@ -1174,6 +1177,95 @@ namespace Buzzcord
             return null;
         }
 
+        // Discord, as far as a test needs it: remembers what it was asked and answers from the test.
+        class PretendApi : System.Net.Http.HttpMessageHandler
+        {
+            public Func<string, JObj, System.Net.Http.HttpRequestMessage, JObj> Answer;   // an answer with "code" is an error
+            public readonly List<string> Asked = new List<string>();
+            protected override async Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage r, CancellationToken stop)
+            {
+                string body = r.Content != null ? await r.Content.ReadAsStringAsync() : "", what = r.Method + " " + r.RequestUri.PathAndQuery.Replace("/api/v9", "");
+                lock (Asked) Asked.Add(what + (body.Length > 0 ? " " + body : ""));
+                // What Discord does with "&guild_id=" and friends.
+                var a = System.Text.RegularExpressions.Regex.IsMatch(what, "=(&|$)") ? Json.O("code", 50035L, "message", "Invalid Form Body") : Answer(what, body.Length > 0 ? Json.ParseObj(body) : null, r);
+                return new System.Net.Http.HttpResponseMessage(a.Has("code") || a.Has("captcha_sitekey") ? System.Net.HttpStatusCode.BadRequest : System.Net.HttpStatusCode.OK)
+                    { Content = new System.Net.Http.StringContent(a.Has("list") ? Json.Write(a["list"]) : Json.Write(a)) };
+            }
+        }
+
+        static T With<T>(PretendApi d, Func<T> make)
+        {
+            Api.HandlerForTest = d;
+            try { return make(); } finally { Api.HandlerForTest = null; }
+        }
+
+        static string AcceptFriendTest()
+        {
+            string key = null;
+            int asked = 0;
+            var d = new PretendApi { Answer = (what, body, r) =>
+            {
+                if (what.StartsWith("PUT") && what.EndsWith("/205") && !body.Bool("confirm_stranger_request")) return Json.O("code", 80000L, "message", "You must confirm the friend request to add this user.");
+                IEnumerable<string> k;
+                if (!r.Headers.TryGetValues("X-Captcha-Key", out k)) return Json.O("captcha_sitekey", "x", "captcha_rqtoken", "y");
+                key = k.First();
+                return new JObj();
+            } };
+            var s = With(d, () => FakeSession());
+            var old = Captcha.Solve;
+            Captcha.Solve = c => { asked++; return Task.FromResult("solved"); };
+            try
+            {
+                s.AddOrAcceptFriend("205", "Friends").Wait();
+                Assert(asked == 1 && key == "solved", "the captcha came up and its answer was sent");
+                Assert(d.Asked.Count == 2 && d.Asked[1].Contains("confirm_stranger_request"), string.Join(" | ", d.Asked));
+                s.AddOrAcceptFriend("999", "Friends").Wait();
+                Assert(!d.Asked.Last().Contains("confirm"), "a new request says nothing about strangers: " + d.Asked.Last());
+            }
+            finally { Captcha.Solve = old; }
+            return d.Asked[1];
+        }
+
+        static string StartChannelTest()
+        {
+            var s = FakeSession();
+            var g = s.Guilds["900"];
+            Settings.Set("Modern.Channels." + s.TokenKey, "");
+            Assert(ModernModel.StartChannel(s, g) == "911", "the first one: " + ModernModel.StartChannel(s, g));
+            ModernModel.RememberChannel(s, g.Channels["912"]);
+            Assert(ModernModel.StartChannel(s, g) == "912", "the last one opened");
+            ModernModel.RememberChannel(s, g.Channels["914"]);
+            Assert(ModernModel.StartChannel(s, g) == "912", "never a voice channel");
+            ModernModel.RememberChannel(s, g.Channels["913"]);
+            Assert(ModernModel.StartChannel(s, g) == "911", "not one you can't see any more");
+            Settings.Set("Modern.Channels." + s.TokenKey, "");
+            return "ok";
+        }
+
+        static JObj FakeProfile()
+        {
+            return Json.O("user", Json.O("id", "200", "username", "alyssa", "global_name", "Alyssa", "banner", "abc", "accent_color", null), "user_profile", Json.O("bio", "Duelist main <script>alert(1)</script>", "pronouns", "she/her", "accent_color", 255L),
+                "mutual_guilds", new List<object> { Json.O("id", "900", "nick", "Aly"), Json.O("id", "12345") }, "mutual_friends", new List<object> { Json.O("id", "201", "username", "ben") },
+                "connected_accounts", new List<object> { Json.O("type", "github", "name", "aly", "id", "1", "verified", true) },
+                "widgets", new List<object> { Json.O("data", Json.O("type", "favorite_games", "games", new List<object> { Json.O("game_id", "31", "comment", "Since the beta", "tags", new List<object> { "team_player" }) })) },
+                "guild_member", Json.O("nick", "Aly", "joined_at", "2022-06-01T10:00:00+00:00"));
+        }
+
+        static string AboutTest()
+        {
+            var s = FakeSession();
+            var o = ModernModel.About(s, FakeProfile(), "200", "900");
+            Assert(o.Str("banner").Contains("/banners/200/abc.png") && o.Long("color") == 255, "banner and color");
+            Assert(o.Str("bio").Contains("Duelist main") && !o.Str("bio").Contains("<script"), "bio is safe: " + o.Str("bio"));
+            Assert(o.Obj("joined").Str("server") == "PH Gamers" && o.Obj("joined").Str("since").Contains("2022"), "joined");
+            Assert(o.Objs("servers").Count() == 1 && o.Objs("friends").First().Str("name") == "ben", "mutuals, without servers you aren't in");
+            Assert(o.Objs("links").First().Str("url") == "https://github.com/aly", "links");
+            Assert(o.Objs("boards").First().Objs("games").First().Str("comment") == "Since the beta", "board");
+            var empty = ModernModel.About(s, new JObj(), "200", null);
+            Assert(empty.Str("bio") == null && !empty.Objs("boards").Any(), "an empty profile");
+            return Json.Write(o).Length + " chars";
+        }
+
         static string GroupOrderTest()
         {
             Settings.Set("GroupOrder", "");
@@ -1481,6 +1573,62 @@ namespace Buzzcord
             throw new Exception("modern layout: " + what + " (" + got + ")");
         }
 
+        // Requests on top, servers opening on their own channel, the side panel, and dragging accounts.
+        static void ModernPanels(AppContext app, ModernForm w, Session s)
+        {
+            Action<string> run = js => { var t = w.ScriptForTest(js); while (!t.IsCompleted) Pump(20); };
+            // A second account, whose Discord answers.
+            var d = new PretendApi { Answer = (what, body, r) => what.Contains("/profile?") ? FakeProfile() : what.Contains("/mentions?") || what.Contains("/messages?") ? Json.O("list", new List<object>()) : new JObj() };
+            var s2 = With(d, () => FakeSession("OTg3NjU0MzIx.fake.token"));
+            var second = new BuddyListForm(s2, app);
+            app.Windows.Add(second);
+            w.Attach(second);
+            string k1 = s.TokenKey, k2 = s2.TokenKey;
+            Settings.Set("Modern.Channels." + k2, "");   // an earlier run's
+            run("inbox && inbox.layer.close()");
+            PageWait(w, "S.accounts.get('" + k2 + "') && S.accounts.get('" + k2 + "').ready", "the second account");
+            run("switchTo('" + k2 + "')");
+            foreach (var tab in new[] { "All", "Friends" })
+            {
+                run("S.settings.tab = '" + tab + "'; drawSide()");
+                PageWait(w, "listBox.children[0].textContent.startsWith('Friend requests') && listBox.children[1].textContent.includes('Accept')", "friend requests first in " + tab);
+            }
+            run("S.settings.tab = 'All'; drawSide()");
+            w.OpenChat(s2, "500");
+            PageWait(w, "CV && CV.c && CV.id === '500'", "a chat before the server");
+            run("openServer(acc(), '900')");
+            PageWait(w, "CV && CV.c && CV.id === '911'", "a server opens on its first channel");
+            run("openChat(S.cur, '912')");
+            PageWait(w, "CV && CV.c && CV.id === '912'", "another channel");
+            run("openPerson(acc(), '200')");
+            PageWait(w, "CV && CV.c && CV.id === '500'", "back to the chat");
+            run("openServer(acc(), '900')");
+            PageWait(w, "CV && CV.c && CV.id === '912'", "a server opens on the channel you left");
+            run("showPerson(acc(), '200')");
+            PageWait(w, "$('.about', info) && $('.about', info).textContent.includes('Duelist main') && info.textContent.includes('1 mutual server')", "the full profile in the panel");
+            run("openInbox('mentions')");
+            PageWait(w, "inbox && inbox.body.textContent.includes('No mentions')", "mentions load");
+            run("inbox.layer.close()");
+            Assert(!d.Asked.Any(x => System.Text.RegularExpressions.Regex.IsMatch(x, "=(&|$)")), "nothing empty is sent: " + string.Join(" | ", d.Asked));
+            // At every width the panel takes its own room: the chat and it never overlap or leave the window.
+            foreach (int width in new[] { 1500, 1190, 1035, 950, 900, 780, 700, 440 })
+            {
+                w.Size = Dpi.S(width, 700);
+                PageWait(w, "(() => { const i = info.getBoundingClientRect(), m = $('#main').getBoundingClientRect(); return i.width >= 200 && i.right <= innerWidth + 1 && (m.width === 0 || m.right <= i.left + 1 && m.width >= 300) && document.documentElement.scrollWidth <= innerWidth; })()", "the panel beside the chat at " + width);
+            }
+            w.Size = Dpi.S(1120, 760);
+            // Drag the second account above the first.
+            Assert(app.Windows.Count >= 2 && app.Windows.IndexOf(second) > 0, "the second account starts below");
+            run("(() => { const b = [...document.querySelectorAll('#rail [data-key]')], from = middle(b[1]), to = b[0].getBoundingClientRect().top + 2, f = (t, y, e) => e.dispatchEvent(new PointerEvent(t, { bubbles: true, clientX: 30, clientY: y })); f('pointerdown', from, b[1]); f('pointermove', from - 10, window); f('pointermove', to, window); f('pointerup', to, window); })()");
+            PageWait(w, "S.order.join() === '" + k2 + "," + k1 + "' && $('#rail [data-key]').dataset.key === '" + k2 + "'", "the accounts swap");
+            for (int i = 0; i < 50 && app.Windows.IndexOf(second) != 0; i++) Pump(50);
+            Assert(app.Windows.IndexOf(second) == 0, "and Buzzcord keeps the order");
+            w.Detach(second);
+            app.Windows.Remove(second);
+            second.Exiting = true;
+            second.Close();
+        }
+
         // The same accounts in the modern window, then back.
         static void RenderModern(AppContext app, Session s, string dir)
         {
@@ -1530,6 +1678,7 @@ namespace Buzzcord
             PageWait(w, "document.documentElement.dataset.theme === 'light'", "light again");
             foreach (var look in new[] { new[] { false, false }, new[] { false, true }, new[] { true, false }, new[] { true, true } })
                 using (var b = Icons.AppBitmap(128, look[0], look[1])) b.Save(Path.Combine(dir, "icon-" + (look[0] ? "modern" : "classic") + (look[1] ? "-dark" : "") + ".png"));
+            ModernPanels(app, w, s);
             // Back to classic from the page's own button, which closes the page that asked.
             ignored = w.ScriptForTest("host('do', 'classic')");
             for (int i = 0; i < 50 && app.Modern != null; i++) Pump(100);

@@ -160,28 +160,36 @@ namespace Buzzcord
             return b;
         }
 
+        // Also used by the modern layout's side panel.
+        internal static async Task<JObj> Fetch(Session s, string userId, string guildId)
+        {
+            var p = await s.Api.Get("/users/" + userId + "/profile?with_mutual_guilds=true&with_mutual_friends=true" + (guildId != null ? "&guild_id=" + guildId : "")) as JObj;
+            var u = p != null ? p.Obj("user") : null;
+            if (u != null)
+            {
+                User existing;
+                if (s.Users.TryGetValue(userId, out existing)) existing.Update(u);
+                else s.Users[userId] = User.From(u);
+            }
+            return p;
+        }
+
+        internal static string Problem(Exception ex)
+        {
+            return ex is ApiException && ((ApiException)ex).Status == 403 ? "Discord only shares full profiles of friends and people in your servers." : ex.GetBaseException().Message;
+        }
+
         async void FetchProfile()
         {
             status.Text = "Loading profile...";
             try
             {
-                string q = "/users/" + userId + "/profile?with_mutual_guilds=true&with_mutual_friends=true"
-                    + (guildId != null ? "&guild_id=" + guildId : "");
-                profile = await s.Api.Get(q) as JObj;
-                var u = profile != null ? profile.Obj("user") : null;
-                if (u != null)
-                {
-                    User existing;
-                    if (s.Users.TryGetValue(userId, out existing)) existing.Update(u);
-                    else s.Users[userId] = User.From(u);
-                }
+                profile = await Fetch(s, userId, guildId);
                 status.Text = "";
             }
             catch (Exception ex)
             {
-                status.Text = ex is ApiException && ((ApiException)ex).Status == 403
-                    ? "Discord only shares full profiles of friends and people in your servers."
-                    : ex.Message;
+                status.Text = Problem(ex);
             }
             if (IsDisposed) return;
             html = Render();
@@ -586,7 +594,7 @@ code{font:11px Consolas,monospace;background:#f0eef4;}
             return sb.ToString();
         }
 
-        static string Title(string type)
+        internal static string Title(string type)
         {
             switch (type)
             {
@@ -603,7 +611,7 @@ code{font:11px Consolas,monospace;background:#f0eef4;}
             }
         }
 
-        static string ConnectionUrl(string type, string name, string id)
+        internal static string ConnectionUrl(string type, string name, string id)
         {
             if (name == null) return null;
             string n = Uri.EscapeDataString(name);

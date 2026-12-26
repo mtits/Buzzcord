@@ -176,7 +176,6 @@ function fileBox(f) {
 function embedBox(e, v, m) {
   if (e.kind === 'gif') return h('div.frame', { style: `width:${e.w}px;aspect-ratio:${e.w}/${e.h}` }, h('video', { src: e.src, autoplay: true, loop: true, muted: true, playsInline: true }));
   if (e.kind === 'image') return mediaBox(e, v, m);
-  const html = s => { const d = h('div.etext'); d.innerHTML = s; return d; };
   return h('div.preview', { style: e.color ? '--c:' + css(e.color) : null }, e.site && h('small', null, e.site), e.author && h('b.eauthor', null, e.author), e.title && (e.url ? h('a.etitle', { href: e.url }, e.title) : h('b.etitle', null, e.title)), e.html && html(e.html),
     e.fields.length ? h('div.efields', null, e.fields.map(f => h('div' + (f.inline ? '' : '.whole'), null, h('b', null, f.name), html(f.html)))) : null,
     e.pic && h('button.frame', { type: 'button', 'aria-label': 'Open picture', style: `width:${e.pic.w}px;aspect-ratio:${e.pic.w}/${e.pic.h}`, onclick: () => e.url ? host('openUrl', e.url) : viewMedia(v, Object.assign({ kind: 'image' }, e.pic), m) }, h('img', { src: e.pic.src, alt: '', loading: 'lazy' })), e.footer && h('small', null, e.footer));
@@ -189,6 +188,9 @@ document.addEventListener('click', e => {
   const url = a.getAttribute('href'), app = /^app:\/\/(profile|channel)\/(\d+)$/.exec(url), key = CV ? CV.a : S.cur;
   if (!app) host('openUrl', url); else if (app[1] === 'channel') openChat(key, app[2]); else showPerson(S.accounts.get(key), app[2], CV && CV.c.guild);
 });
+
+// Text Buzzcord already made safe (MessageHtml.Content).
+const html = s => { const d = h('div.etext'); d.innerHTML = s; return d; };
 
 function viewMedia(v, f, from) {
   const all = v.sorted().flatMap(m => m.blocked ? [] : [...m.files, ...m.embeds].filter(x => x.kind === 'image' || x.kind === 'video').map(x => ({ x, m }))), items = all.some(i => i.x === f) ? all : [{ x: f, m: from }];
@@ -212,7 +214,7 @@ const react = (v, m, key, on) => quiet(say('react', v.a, v.id, m.id, key, on));
 const quickRow = (v, m) => h('div.quick', null, QUICK.map(e => h('button', { type: 'button', 'aria-label': 'React with ' + e, onclick: () => { closeMenu(); react(v, m, e, true); } }, e)), h('button', { type: 'button', title: 'More', 'aria-label': 'More emoji', onclick: () => { closeMenu(); pickerPanel(e => react(v, m, e.key, true)); } }, icon('plus', 18)));
 const reactMenu = (ev, v, m) => showMenu(ev, [quickRow(v, m)]);
 function messageMenu(ev, v, m) {
-  showMenu(ev, [quickRow(v, m), ['Reply', () => v.setReply(m)], m.text && ['Copy text', () => { const t = $('.text', v.node(m.id)); copy(t ? t.innerText : m.text); }], m.mine && ['Edit', () => v.setEdit(m)], !m.mine && ['Profile', () => host('profile', v.a, m.by, v.c.guild)],
+  showMenu(ev, [quickRow(v, m), ['Reply', () => v.setReply(m)], m.text && ['Copy text', () => { const t = $('.text', v.node(m.id)); copy(t ? t.innerText : m.text); }], m.mine && ['Edit', () => v.setEdit(m)], !m.mine && ['Profile', () => showPerson(v.acc, m.by, v.c.guild)],
     m.canDelete && ['Delete…', async () => { if (await confirmBox('Delete this message?', 'It disappears for everyone, and this can’t be undone.', 'Delete', true)) quiet(say('delete', v.a, v.id, m.id)); }, { danger: true }]].filter(Boolean));
 }
 function copy(text) {   // the clipboard API asks for a permission the page doesn't have
@@ -224,7 +226,7 @@ function copy(text) {   // the clipboard API asks for a permission the page does
 async function openChat(key, id, keep, at) {
   const a = S.accounts.get(key); if (!a) return;
   if (key !== S.cur) switchTo(key);
-  if (CV && CV.a === key && CV.id === id) { if (at) CV.goTo(at); return composer.text.focus(); }
+  if (CV && CV.a === key && CV.id === id) { if (!info.hidden && innerWidth <= 760) hideInfo(); if (at) CV.goTo(at); return composer.text.focus(); }
   saveDraft(); hidePicker();
   const v = CV = new ChatView(key, id);
   if (UI.query && !keep) searchFor('', true);

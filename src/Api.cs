@@ -137,9 +137,11 @@ namespace Buzzcord
 
         public string Token { get { return token; } }
 
+        public static HttpMessageHandler HandlerForTest;   // answers instead of Discord
+
         public static HttpClient NewHttp()
         {
-            var handler = new HttpClientHandler { AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate };
+            HttpMessageHandler handler = HandlerForTest ?? new HttpClientHandler { AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate };
             var c = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(100) };
             c.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", ClientInfo.UserAgent);
             c.DefaultRequestHeaders.TryAddWithoutValidation("Accept-Language", "en-US,en;q=0.9");
