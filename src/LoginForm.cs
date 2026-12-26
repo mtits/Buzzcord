@@ -133,19 +133,27 @@ namespace Buzzcord
             if (string.IsNullOrEmpty(token)) return;
             status.Text = "Signing in...";
             status.ForeColor = Theme.Text;
-            try
+            string problem = await Check(token);
+            if (problem == null)
             {
-                var me = await new Api(token).Get("/users/@me") as JObj;
-                if (me == null || me.Str("id") == null) throw new Exception("That token didn't work.");
                 Token = token;
                 DialogResult = DialogResult.OK;
                 Close();
+                return;
             }
-            catch (Exception ex)
+            status.Text = problem;
+            status.ForeColor = Color.FromArgb(0xD0, 0x34, 0x34);
+        }
+
+        // Null when Discord takes the token, else why not. Also used by the modern layout.
+        internal static async Task<string> Check(string token)
+        {
+            try
             {
-                status.Text = ex is ApiException && ((ApiException)ex).Status == 401 ? "That token didn't work." : ex.Message;
-                status.ForeColor = Color.FromArgb(0xD0, 0x34, 0x34);
+                var me = string.IsNullOrEmpty(token) ? null : await new Api(token).Get("/users/@me") as JObj;
+                return me != null && me.Str("id") != null ? null : "That token didn't work.";
             }
+            catch (Exception ex) { return ex is ApiException && ((ApiException)ex).Status == 401 ? "That token didn't work." : ex.Message; }
         }
 
         void UI(Action a)

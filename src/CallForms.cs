@@ -42,15 +42,15 @@ namespace Buzzcord
             ClientSize = new Size(300, 126);
             Font = Dpi.F("Tahoma", 8.25f);
             BackColor = Theme.Window;
-            var answer = new Button { Text = "Answer", Size = new Size(88, 30), Location = new Point(110, 86), BackColor = Color.FromArgb(0x2E, 0xA0, 0x43), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Font = Dpi.F("Tahoma", 9f, FontStyle.Bold) };
-            var ignore = new Button { Text = "Ignore", Size = new Size(88, 30), Location = new Point(204, 86), BackColor = Color.FromArgb(0xC8, 0x3A, 0x3A), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Font = Dpi.F("Tahoma", 9f, FontStyle.Bold) };
+            var answer = new FlatButton { Fill = Flat.Green, Text = "Answer", Size = new Size(88, 30), Location = new Point(110, 86), BackColor = Color.FromArgb(0x2E, 0xA0, 0x43), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Font = Dpi.F("Tahoma", 9f, FontStyle.Bold) };
+            var ignore = new FlatButton { Fill = Flat.Red, Text = "Ignore", Size = new Size(88, 30), Location = new Point(204, 86), BackColor = Color.FromArgb(0xC8, 0x3A, 0x3A), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Font = Dpi.F("Tahoma", 9f, FontStyle.Bold) };
             answer.FlatAppearance.BorderSize = ignore.FlatAppearance.BorderSize = 0;
             answer.Click += async (o, e) =>
             {
                 handled = true;
                 Close();
                 try { await VoiceManager.Join(session, channel); }
-                catch (Exception ex) { MessageBox.Show(this.owner, ex.Message, "Buzzcord"); }
+                catch (Exception ex) { var shown = AppContext.Tell(this.owner, ex.Message); }
             };
             ignore.Click += (o, e) =>
             {
@@ -60,6 +60,15 @@ namespace Buzzcord
             };
             Controls.Add(answer);
             Controls.Add(ignore);
+            if (flat)
+            {
+                FormBorderStyle = FormBorderStyle.None;
+                ClientSize = new Size(320, 150);
+                Font = Flat.Font(9.5f);
+                answer.Font = ignore.Font = Flat.Font(9.5f, true);
+                answer.SetBounds(16, 98, 140, 36);
+                ignore.SetBounds(164, 98, 140, 36);
+            }
             Dpi.Fit(this);
             var wa = Screen.PrimaryScreen.WorkingArea;
             Location = new Point(wa.Right - Width - Dpi.S(16), wa.Bottom - Height - Dpi.S(16));
@@ -79,7 +88,10 @@ namespace Buzzcord
                     Notifier.Alert(this.owner, AlertKind.Call, "Missed call", "You missed a call from " + session.ChannelTitle(channel) + ".", channel.Id, Caller, false);
             };
             Theme.Attach(this, Invalidate);
+            if (flat) Flat.Attach(this);
         }
+
+        readonly bool flat = Flat.On;
 
         string Caller { get { return channel.IsDm && channel.RecipientIds.Count > 0 ? channel.RecipientIds[0] : null; } }
 
@@ -87,6 +99,7 @@ namespace Buzzcord
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
+            if (flat) { PaintFlat(g); return; }
             var top = new Rectangle(0, 0, ClientSize.Width, Dpi.S(78));
             Icons.FillHeader(g, top);
             var avatar = Dpi.R(12, 12, 54, 54);
@@ -100,9 +113,21 @@ namespace Buzzcord
             TextRenderer.DrawText(g, channel.IsGroup ? "Your group is calling..." : "is calling you...", Font, new Rectangle(Dpi.S(78), Dpi.S(40), ClientSize.Width - Dpi.S(86), Dpi.S(16)), Theme.SubText, TextFormatFlags.NoPrefix);
             TextRenderer.DrawText(g, "Voice call", Font, Dpi.R(12, 94, 90, 16), Theme.SubText, TextFormatFlags.NoPrefix);
         }
+
+        void PaintFlat(Graphics g)
+        {
+            var pic = Dpi.R(16, 18, 60, 60);
+            var img = Caller != null ? ImageCache.Scaled(session.GetUser(Caller).AvatarUrl(128), pic.Width, Invalidate) : null;
+            if (img != null) Flat.Circle(g, img, pic);
+            else using (var br = new SolidBrush(Flat.Soft)) g.FillEllipse(br, pic);
+            int x = Dpi.S(92), wide = ClientSize.Width - x - Dpi.S(16);
+            using (var bold = Flat.Font(13f, true))
+                TextRenderer.DrawText(g, session.ChannelTitle(channel), bold, new Rectangle(x, Dpi.S(20), wide, Dpi.S(28)), Flat.Ink, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, channel.IsGroup ? "Your group is calling…" : "is calling you…", Font, new Rectangle(x, Dpi.S(50), wide, Dpi.S(22)), Flat.Dim, TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+        }
     }
 
-    // Options > Voice settings: devices, voice activity or push-to-talk, sensitivity with a live
+    // Options > Voice settings (the modern layout has this in Settings > General): devices, voice activity or push-to-talk, sensitivity with a live
     // meter, mic volume.
     public class VoiceSettingsForm : Form
     {
@@ -214,7 +239,7 @@ namespace Buzzcord
             keyButton.Enabled = ptt.Checked;
         }
 
-        static string KeyName(Keys k)
+        internal static string KeyName(Keys k)
         {
             switch (k)
             {

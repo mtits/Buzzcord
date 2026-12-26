@@ -15,9 +15,9 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("A lightweight, old-school messenger for Discord")]
 [assembly: AssemblyCompany("Marc Turtal")]
 [assembly: AssemblyCopyright("Â© 2026 Marc Turtal")]
-[assembly: AssemblyVersion("2.1.1.0")]
-[assembly: AssemblyFileVersion("2.1.1.0")]
-[assembly: AssemblyInformationalVersion("2.1.1")]
+[assembly: AssemblyVersion("2.1.2.0")]
+[assembly: AssemblyFileVersion("2.1.2.0")]
+[assembly: AssemblyInformationalVersion("2.1.2")]
 
 namespace Buzzcord
 {
@@ -224,8 +224,8 @@ namespace Buzzcord
                 });
                 menu.Items.Add(new ToolStripSeparator());
                 menu.Items.Add("Add account...", null, (a, b) => AddAccount());
-                menu.Items.Add("Rich presence status", null, (a, b) => MessageBox.Show(RpcStatus(), "Buzzcord"));
-                menu.Items.Add("Donate \u2665", null, (a, b) => DonateForm.Open(null));
+                menu.Items.Add("Rich presence status", null, (a, b) => Tell(null, RpcStatus(), "Rich presence"));
+                menu.Items.Add("Donate \u2665", null, (a, b) => { if (Modern != null) Modern.ShowPage("donate", null); else DonateForm.Open(null); });
                 if (Updater.Staged != null && Updater.CanInstall)
                     menu.Items.Add(new ToolStripMenuItem("Restart to update to " + Updater.StagedVersion, null, (a, b) => InstallUpdate(false)) { Font = new Font(menu.Font, FontStyle.Bold) });
                 menu.Items.Add(new ToolStripSeparator());
@@ -328,19 +328,38 @@ namespace Buzzcord
             FreshIcons();
         }
 
+        // In the modern layout the page asks, and SignedIn follows; without an account it waits there.
         public bool AddAccount()
         {
+            if (Modern != null) { Modern.ShowPage("addaccount", null); return true; }
             using (var login = new LoginForm())
             {
                 if (login.ShowDialog() != DialogResult.OK || login.Token == null) return false;
-                foreach (var w in windows)
-                    if (w.Session.Token == login.Token) { ShowWindow(w); return true; }
-                var win = Open(login.Token, true);
-                PersistAccounts();
-                ShowWindow(win);
+                SignedIn(login.Token);
                 return true;
             }
         }
+
+        public void SignedIn(string token)
+        {
+            foreach (var w in windows)
+                if (w.Session.Token == token) { ShowWindow(w); return; }
+            var win = Open(token, true);
+            PersistAccounts();
+            ShowWindow(win);
+        }
+
+        // Every question and message goes through these two, so each layout asks in its own look.
+        // no: null for just one button. True for yes.
+        public static Task<bool> Ask(Control owner, string title, string text, string yes, string no)
+        {
+            if (Current != null && Current.Modern != null) return Current.Modern.Ask(title, text, yes, no);
+            if (owner != null && owner.IsDisposed) owner = null;
+            var answer = MessageBox.Show(owner, text, title, no != null ? MessageBoxButtons.YesNo : MessageBoxButtons.OK, no != null ? MessageBoxIcon.Information : MessageBoxIcon.None);
+            return Task.FromResult(answer == DialogResult.Yes || answer == DialogResult.OK);
+        }
+
+        public static Task Tell(Control owner, string text, string title = "Buzzcord") { return Ask(owner, title, text, "OK", null); }
 
         // The accounts in the order the user dragged them into; kept for the next start.
         public void OrderAccounts(List<string> keys)
@@ -380,7 +399,7 @@ namespace Buzzcord
             Shortcuts.Command(false, out target, out args);
             Settings.Save();
             try { Process.Start(new ProcessStartInfo(target, (args + " --restart").Trim()) { UseShellExecute = false, WorkingDirectory = Shortcuts.BinDir }); }
-            catch (Exception ex) { Program.Log("restart: " + ex.Message); MessageBox.Show("Couldn't restart Buzzcord: " + ex.Message, "Buzzcord"); return; }
+            catch (Exception ex) { Program.Log("restart: " + ex.Message); Tell(null, "Couldn't restart Buzzcord: " + ex.Message); return; }
             ExitAll();
         }
 
@@ -474,13 +493,14 @@ namespace Buzzcord
         {
             if (checking || (!manual && !Settings.GetBool("AutoUpdate", true))) return;
             checking = true;
+            string problem = null;
             try
             {
                 if (Updater.Staged != null) { UpdateReady(manual, null); return; }
                 var r = await Updater.Check();
                 if (r == null)
                 {
-                    if (manual) MessageBox.Show("You have the latest Buzzcord (" + Program.Version + ").", "Buzzcord");
+                    if (manual) await Tell(null, "You have the latest Buzzcord (" + Program.Version + ").", "Up to date");
                     return;
                 }
                 if (!Updater.CanInstall)
@@ -501,20 +521,21 @@ namespace Buzzcord
             catch (Exception ex)
             {
                 Program.Log("update: " + ex.Message);
-                if (manual) MessageBox.Show("Couldn't check for updates: " + ex.Message, "Buzzcord");
+                if (manual) problem = ex.Message;
             }
             finally { checking = false; }
+            if (problem != null) await Tell(null, "Couldn't check for updates: " + problem);
         }
 
-        void UpdateReady(bool manual, Updater.Release r)
+        async void UpdateReady(bool manual, Updater.Release r)
         {
             string v = Updater.StagedVersion;
             if (manual)
             {
                 string notes = r != null ? Updater.Summary(r) : "";
-                var answer = MessageBox.Show("Buzzcord " + v + " is ready to install." + (notes.Length > 0 ? "\n\n" + notes : "") +
-                    "\n\nRestart now to update? (Otherwise it installs the next time Buzzcord starts.)", "Update ready", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
-                if (answer == DialogResult.Yes) InstallUpdate(false);
+                bool now = await Ask(null, "Update ready", "Buzzcord " + v + " is ready to install." + (notes.Length > 0 ? "\n\n" + notes : "") +
+                    "\n\nRestart now to update? (Otherwise it installs the next time Buzzcord starts.)", "Restart now", "Later");
+                if (now) InstallUpdate(false);
                 return;
             }
             BalloonAction(10000, "Buzzcord " + v + " is ready", "Click to restart and update now, or it installs the next time Buzzcord starts.", () => InstallUpdate(false));
@@ -534,7 +555,7 @@ namespace Buzzcord
                 Program.Log("update install: " + ex);
                 Settings.Set("UpdateStaged", "");
                 Settings.Save();
-                MessageBox.Show("Couldn't install the update: " + ex.Message + "\n\nYou can download it from " + Updater.ReleasesUrl + ".", "Buzzcord");
+                Tell(null, "Couldn't install the update: " + ex.Message + "\n\nYou can download it from " + Updater.ReleasesUrl + ".");
                 return false;
             }
         }
@@ -545,6 +566,7 @@ namespace Buzzcord
             var w = balloonFrom;
             if (w == null || w.IsDisposed) { ShowAll(); return; }
             if (balloonChannel != null) w.OpenChatById(balloonChannel);
+            else if (balloonUser != null && Modern != null) Modern.ShowPage("person", Json.O("key", w.Session.TokenKey, "id", balloonUser));
             else if (balloonUser != null) ProfileForm.Open(w.Session, balloonUser, null);
             else ShowWindow(w);
             balloonFrom = null;

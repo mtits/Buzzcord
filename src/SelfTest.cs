@@ -1623,10 +1623,84 @@ namespace Buzzcord
             PageWait(w, "S.order.join() === '" + k2 + "," + k1 + "' && $('#rail [data-key]').dataset.key === '" + k2 + "'", "the accounts swap");
             for (int i = 0; i < 50 && app.Windows.IndexOf(second) != 0; i++) Pump(50);
             Assert(app.Windows.IndexOf(second) == 0, "and Buzzcord keeps the order");
+            // The account on screen gives way too: the other one goes above it, and it goes below the other.
+            string drag = "((i, j) => { const b = [...document.querySelectorAll('#rail [data-key]')], r = b[j].getBoundingClientRect(), from = middle(b[i]), to = j > i ? r.bottom - 2 : r.top + 2, f = (t, y, e) => e.dispatchEvent(new PointerEvent(t, { bubbles: true, clientX: 30, clientY: y })); f('pointerdown', from, b[i]); f('pointermove', (from + to) / 2, window); f('pointermove', to, window); f('pointerup', to, window); })";
+            PageWait(w, "S.cur === '" + k2 + "'", "the second account on screen");
+            run(drag + "(1, 0)");
+            for (int i = 0; i < 50 && app.Windows.IndexOf(second) == 0; i++) Pump(50);
+            Assert(app.Windows.IndexOf(second) == 1, "another account can go above the one on screen");
+            PageWait(w, "S.order.join() === '" + k1 + "," + k2 + "' && $('#rail [data-key]').dataset.key === '" + k1 + "'", "and the page shows it");
+            run("switchTo('" + k1 + "')");
+            run(drag + "(0, 1)");
+            for (int i = 0; i < 50 && app.Windows.IndexOf(second) != 0; i++) Pump(50);
+            Assert(app.Windows.IndexOf(second) == 0, "the one on screen can go below another");
             w.Detach(second);
             app.Windows.Remove(second);
             second.Exiting = true;
             second.Close();
+        }
+
+        // In the modern layout every dialog is part of the page, and what stays a window of its own matches it.
+        static void ModernDialogs(AppContext app, ModernForm w, Session s, string dir)
+        {
+            Action<string> run = js => { var t = w.ScriptForTest(js); while (!t.IsCompleted) Pump(20); };
+            int open = Application.OpenForms.Count;
+            int sensitivity = VoiceManager.Sensitivity;
+            bool ptt = VoiceManager.PushToTalk;
+            run("settingsDialog('General')");
+            PageWait(w, "$('.setpage input[type=range]') && $('.setpage').textContent.includes('Sensitivity')", "Audio in General");
+            Pump(400);
+            Capture(w, Path.Combine(dir, "modern-audio.png"));
+            run("host('setAudio', 'sensitivity', '-37').then(a => window.T1 = a)");
+            PageWait(w, "window.T1 && T1.sensitivity === -37", "audio settings come back");
+            Assert(VoiceManager.Sensitivity == -37, "audio settings are kept");
+            run("[...document.querySelectorAll('.seg button')].find(b => b.textContent === 'Push to talk').click()");
+            for (int i = 0; i < 50 && !VoiceManager.PushToTalk; i++) Pump(50);
+            Assert(VoiceManager.PushToTalk, "push to talk from the page");
+            Settings.SetInt("VoiceSensitivity", sensitivity);
+            Settings.SetBool("VoicePushToTalk", ptt);
+            run("settingsOpen.close(); donateDialog()");
+            PageWait(w, "document.querySelectorAll('.choices .btn').length === 3", "donating");
+            run("document.querySelectorAll('.choices .btn')[1].click()");
+            PageWait(w, "[...document.querySelectorAll('.layer img')].some(i => i.naturalWidth > 100)", "the GCash code");
+            Pump(300);
+            Capture(w, Path.Combine(dir, "modern-donate.png"));
+            run("$('.layer').close(); host('setOrder', 'Servers').then(() => window.T2 = 1)");
+            PageWait(w, "window.T2 === 1", "arranging groups");
+            Assert(Settings.Get("GroupOrder", "") == "Servers", "the order of groups is kept");
+            run("host('setOrder').then(() => window.T2 = 2)");
+            PageWait(w, "window.T2 === 2 && !$('.layer')", "the default order");
+            Assert(string.Join(",", GroupOrder.Current) == string.Join(",", GroupOrder.Default), "the default order of groups");
+            // A question gets its answer, from the button or from closing it.
+            foreach (bool yes in new[] { true, false })
+            {
+                var asked = AppContext.Ask(null, "Update ready", "Restart now?", "Restart now", "Later");
+                PageWait(w, "$('.layer') && $('.layer').textContent.includes('Restart now?')", "a question in the page");
+                run(yes ? "$('.layer .primary').click()" : "$('.layer').close()");
+                for (int i = 0; i < 50 && !asked.IsCompleted; i++) Pump(50);
+                Assert(asked.IsCompleted && asked.Result == yes, "the answer " + yes);
+            }
+            Assert(Application.OpenForms.Count == open, "nothing of this opened a window");
+            Action<string, Func<Form, bool>> shot = (name, which) =>
+            {
+                foreach (Form f in Application.OpenForms) if (which(f)) { Capture(f, Path.Combine(dir, name)); f.Close(); return; }
+                Assert(false, name + ": the window didn't open");
+            };
+            foreach (bool dark in new[] { false, true })
+            {
+                Theme.ForceForTest(dark);
+                string end = dark ? "-dark.png" : ".png";
+                IncomingCallForm.Open(app.Windows[0], s, "500", false);
+                QuickReplyForm.Show(app.Windows[0], "Alyssa", "are you on later? we're 2 games from Immortal", "500", "1300000000000000002", null);
+                Pump(900);
+                shot("modern-incoming-call" + end, f => f is IncomingCallForm);
+                shot("modern-quick-reply" + end, f => f is QuickReplyForm);
+            }
+            var captcha = new CaptchaForm(Json.O("captcha_sitekey", "a9b5fb07-92ff-493f-86fe-352a2803b3df", "captcha_service", "hcaptcha")) { StartPosition = FormStartPosition.Manual, Location = new Point(100, 60) };
+            captcha.Show();
+            for (int i = 0; i < 15 && !captcha.Result.IsCompleted; i++) Pump(200);
+            if (!captcha.Result.IsCompleted) { Capture(captcha, Path.Combine(dir, "modern-captcha-dark.png")); captcha.Close(); }
+            Theme.ForceForTest(false);
         }
 
         // The same accounts in the modern window, then back.
@@ -1679,6 +1753,7 @@ namespace Buzzcord
             foreach (var look in new[] { new[] { false, false }, new[] { false, true }, new[] { true, false }, new[] { true, true } })
                 using (var b = Icons.AppBitmap(128, look[0], look[1])) b.Save(Path.Combine(dir, "icon-" + (look[0] ? "modern" : "classic") + (look[1] ? "-dark" : "") + ".png"));
             ModernPanels(app, w, s);
+            ModernDialogs(app, w, s, dir);
             // Back to classic from the page's own button, which closes the page that asked.
             ignored = w.ScriptForTest("host('do', 'classic')");
             for (int i = 0; i < 50 && app.Modern != null; i++) Pump(100);

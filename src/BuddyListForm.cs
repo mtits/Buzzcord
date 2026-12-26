@@ -238,9 +238,10 @@ namespace Buzzcord
                     list.Invalidate();
                 }
             };
-            Session.SignedOut += () =>
+            Session.SignedOut += async () =>
             {
-                MessageBox.Show(this, "Discord signed this account out (the token stopped working). Sign in again with Messenger > Add account.", "Buzzcord");
+                await AppContext.Tell(this, "Discord signed " + (Session.Me != null ? Session.Me.DisplayName : "this account") + " out (the token stopped working). Sign in again with "
+                    + (app.Modern != null ? "the + under your accounts." : "Messenger > Add account."));
                 app.RemoveAccount(this, "Discord rejected the token");
             };
             PresenceManager.Instance.Changed += () => header.Invalidate();
@@ -544,7 +545,7 @@ namespace Buzzcord
             if (acts.Count > 0 && !hiddenByDiscord && Session.Broadcast != null && !recheck.Enabled) recheck.Start();
         }
 
-        public void ExplainHiddenGame()
+        public async void ExplainHiddenGame()
         {
             string text = Session.DiscordSharesGames == false
                 ? "Discord's own \"Share your detected activities with others\" setting is off for this account, so Discord removes your game before friends see it.\n\nTurn it on now?"
@@ -552,15 +553,10 @@ namespace Buzzcord
                   + "The usual cause is the account's Activity Privacy setting (\"Share your detected activities with others\"). "
                   + "Another Discord app signed in to this account (phone or the official app) can also take over what friends see.\n\n"
                   + "Turn the sharing setting on now?";
-            if (MessageBox.Show(this, text, "Friends can't see your game", MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes) return;
-            Session.ShareGamesOnDiscord().ContinueWith(t =>
-            {
-                if (t.Exception == null) return;
-                Program.Log("show_current_game: " + t.Exception.GetBaseException().Message);
-                BeginInvoke((Action)(() => MessageBox.Show(this,
-                    "Discord didn't accept the change. Turn it on in the Discord app or website instead: User Settings > Activity Privacy > \"Share your detected activities with others\".",
-                    "Buzzcord")));
-            });
+            if (!await AppContext.Ask(this, "Friends can't see your game", text, "Turn it on", "Not now")) return;
+            try { await Session.ShareGamesOnDiscord(); return; }
+            catch (Exception ex) { Program.Log("show_current_game: " + ex.GetBaseException().Message); }
+            await AppContext.Tell(this, "Discord didn't accept the change. Turn it on in the Discord app or website instead: User Settings > Activity Privacy > \"Share your detected activities with others\".");
         }
 
         static int S(int px) { return Dpi.S(px); }

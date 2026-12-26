@@ -16,7 +16,7 @@ final class ModernPage: NSObject, WKURLSchemeHandler {
 
     // ui/ also holds the Windows call window and the page's own test bench, which the Mac doesn't
     // ship. build.sh copies these.
-    static let files = ["index.html", "style.css", "core.js", "emoji.js", "list.js", "chat.js", "info.js", "inbox.js", "app.js"]
+    static let files = ["index.html", "style.css", "core.js", "emoji.js", "list.js", "chat.js", "info.js", "inbox.js", "windows.js", "app.js"]
     private static let types = ["html": "text/html", "js": "text/javascript", "css": "text/css"]
 
     static let folder: URL? = {

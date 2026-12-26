@@ -14,7 +14,7 @@ function drawRail() {
       type: 'button', title: name + (a && a.unread ? ', ' + a.unread + ' unread' : ''), 'aria-label': 'Account ' + name, 'aria-current': key === S.cur ? 'true' : null,
       'data-key': key, onpointerdown: dragAccount, ondragstart: e => e.preventDefault(), onclick: () => switchTo(key), oncontextmenu: e => { switchTo(key); accountMenu(e, a); }
     }, me ? avatar(a.me, name, me.pic, 42) : h('span.av', { style: 'width:42px;height:42px;background:var(--dim)' }, '…'), me && dot(a.shown), a && a.unread ? h('span.badge.hot', null, a.unread > 99 ? '99+' : a.unread) : null);
-  }), h('button.acc.add', { type: 'button', title: 'Add another account', 'aria-label': 'Add another account', onclick: () => host('do', 'addAccount') }, icon('plus')),
+  }), h('button.acc.add', { type: 'button', title: 'Add another account', 'aria-label': 'Add another account', onclick: () => MAC ? host('do', 'addAccount') : signInDialog() }, icon('plus')),
     h('span.grow'), h('button.acc.add', { type: 'button', title: 'Settings', 'aria-label': 'Settings', onclick: () => settingsDialog() }, icon('gear')));
 }
 const redrawRail = throttled(drawRail);
@@ -53,7 +53,7 @@ function accountMenu(e, a) {
   if (!a || !a.ready) return;
   showMenu(e, [['online', 'idle', 'dnd', 'invisible'].map(s => [STATUS[s], () => say('status', a.key, s), { on: a.status === s }]),
     null, ['Set a status message…', () => customStatus(a)], ['Share my game activity', () => say('shares', a.key, !a.shares), { on: a.shares }], ['My profile', () => showPerson(a, a.me)], null,
-    ['Open saved files', () => host('savedAll', a.key)], ['Blocked users…', () => host('blocked', a.key)],
+    ['Open saved files', () => host('savedAll', a.key)], ['Blocked users…', () => MAC ? host('blocked', a.key) : blockedDialog(a)],
     ['Sign out', async () => { if (await confirmBox('Sign out ' + person(a, a.me).name + '?', 'Buzzcord forgets this account on this ' + (MAC ? 'Mac' : 'PC') + '. Saved files stay.', 'Sign out', true)) host('signOut', a.key); }, { danger: true }]].flatMap(x => x && Array.isArray(x[0]) ? x : [x]));
 }
 function customStatus(a) {
@@ -228,7 +228,7 @@ function channelRow(a, c) {
 function voiceMenu(e, a, c) {
   const items = callIsIn(a, c.id) ? [['Leave voice', () => host('hangup'), { danger: true }]] : [['Join voice', () => say('call', a.key, c.id)]];
   if (!e) return items[0][1]();
-  showMenu(e, items.concat([['Voice settings…', () => host('do', 'voice')]]));
+  showMenu(e, items.concat([['Voice settings…', () => MAC ? host('do', 'voice') : settingsDialog('General')]]));
 }
 
 // ---- Search: names on this page at once, channels in every server from the host ----
@@ -280,7 +280,7 @@ function personMenu(e, a, id, guild, c) {
   c = c || a.chats.find(x => x.kind === 'dm' && x.user === id);
   const rel = a.friends.includes(id) ? 1 : a.blocked.includes(id) ? 2 : a.incoming.includes(id) ? 3 : a.outgoing.includes(id) ? 4 : 0, me = id === a.me, t = callIsIn(a, S.call && S.call.channel) && S.call.people.find(p => p.id === id);
   const block = async () => { if (await confirmBox('Block ' + person(a, id).name + '?', 'They won’t be able to message or call you, and their messages in servers and groups are folded away. If you’re friends, this also removes them as a friend. They aren’t told.', 'Block', true)) say('block', a.key, id); };
-  showMenu(e, [...(c ? chatItems(a, c) : me ? [] : [['Message', () => openPerson(a, id)]]), ['Profile', () => showPerson(a, id, guild)], ['Profile in its own window', () => host('profile', a.key, id, guild || null)],
+  showMenu(e, [...(c ? chatItems(a, c) : me ? [] : [['Message', () => openPerson(a, id)]]), ['Profile', () => showPerson(a, id, guild)], MAC && ['Profile in its own window', () => host('profile', a.key, id, guild || null)], !MAC && ['Full picture', () => host('picture', a.key, id)], !MAC && ['Saved pictures', () => host('pictures', a.key, id)], !MAC && ['Copy username', () => copy(person(a, id).user)],
     t && !me && h('label.mi', null, h('span', null, 'Volume'), h('input', { type: 'range', min: '0', max: '200', value: t.volume, oninput: ev => host('volume', id, ev.target.value) })),
     ...(me ? [] : [null, rel === 0 && ['Add friend', () => say('accept', a.key, id).then(() => toast('Friend request sent.'))], rel === 3 && ['Accept friend request', () => say('accept', a.key, id)], rel === 4 && ['Cancel friend request', () => say('remove', a.key, id)],
       c && !c.pinned && ['Remove from Recent', () => { if (CV && CV.id === c.id) closeChat(); say('closeDm', a.key, c.id); }],

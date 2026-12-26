@@ -222,6 +222,7 @@ namespace Buzzcord
             if (member != null && guildId != null && s.Guilds.TryGetValue(guildId, out g) && DateTime.TryParse(member.Str("joined_at"), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out joined))
                 o["joined"] = Json.O("server", g.Name, "since", joined.ToLocalTime().ToString("MMMM d, yyyy"));
 
+            bool mine = s.Me != null && id == s.Me.Id;
             var boards = new List<object>();
             foreach (var kind in GameBoard.Kinds)
             {
@@ -235,9 +236,10 @@ namespace Buzzcord
                     foreach (var t in e.Arr("tags") ?? new List<object>()) tags.Add(GameBoard.TagText(Convert.ToString(t)));
                     games.Add(Json.O("id", gid, "name", game != null && game.Name != null ? game.Name : "Game " + gid, "pic", game != null ? game.IconUrl : null, "tags", tags, "comment", e.Str("comment")));
                 }
-                if (games.Count > 0) boards.Add(Json.O("title", kind.Title, "games", games));
+                if (games.Count > 0 || mine) boards.Add(Json.O("type", kind.Type, "title", kind.Title, "games", games));
             }
             o["boards"] = boards;
+            o["mine"] = mine;
 
             var servers = new List<object>();
             foreach (var m in p.Objs("mutual_guilds"))

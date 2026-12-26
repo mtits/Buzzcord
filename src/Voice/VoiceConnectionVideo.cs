@@ -72,16 +72,17 @@ namespace Buzzcord
             return Send(12, sendingState ?? Json.O("audio_ssrc", (long)ssrc, "video_ssrc", 0L, "rtx_ssrc", 0L, "streams", new List<object>()));
         }
 
-        Task SendWants() { return Send(15, Json.O("any", wantVideo ? 100L : 0L)); }
+        // Always everything. "any" covers voice too: with 0 while no window showed video, the server
+        // soon stopped sending people's voices as well (2026-12-25: "received 0 packets" for whole calls).
+        Task SendWants() { return Send(15, Json.O("any", 100L)); }
 
         static void Forget(Task t) { t.ContinueWith(x => { var ignored = x.Exception; }); }
 
-        // Receive other people's video or not (it isn't sent to us while no window shows it).
+        // Use other people's video or not. It still arrives while no window shows it, and is dropped.
         public void WantVideo(bool want)
         {
             if (video == null || want == wantVideo) return;
             wantVideo = want;
-            if (IsReady) Forget(SendWants());
             if (want) lock (receivers) foreach (var r in receivers.Values) r.Restart(DateTime.UtcNow);
         }
 

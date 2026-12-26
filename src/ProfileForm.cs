@@ -23,7 +23,7 @@ namespace Buzzcord
         readonly FlowLayoutPanel buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 38, Padding = new Padding(6, 6, 6, 0), WrapContents = false, BackColor = Icons.Panel };
         int shownRel;
         JObj profile;
-        string avatarFile, html;
+        string html;
 
         public static void Open(Session s, string userId, string guildId)
         {
@@ -143,7 +143,7 @@ namespace Buzzcord
                 buttons.Controls.Add(unblock);
             }
             else if (!isMe) buttons.Controls.Add(Btn("Block...", () => Blocking.Block(this, s, userId, "User Profile")));
-            buttons.Controls.Add(Btn("Full Picture", () => OpenPicture()));
+            buttons.Controls.Add(Btn("Full Picture", () => OpenPicture(s, userId)));
             buttons.Controls.Add(Btn("Saved Pictures", () => OpenFolder(PictureFolder(s, s.GetUser(userId)))));
             buttons.Controls.Add(Btn("Copy Name", () => Clipboard.SetText(s.GetUser(userId).Username ?? userId)));
             buttons.ResumeLayout();
@@ -194,7 +194,9 @@ namespace Buzzcord
             if (IsDisposed) return;
             html = Render();
             web.DocumentText = html;
-            SavePictures();
+            int saved = await SavePictures(s, userId, guildId, profile);
+            if (IsDisposed) return;
+            if (saved > 0) status.Text = "Saved " + saved + " full-size picture" + (saved == 1 ? "" : "s") + ".";
             // Game names and pictures for the Board, then draw again.
             var ids = new List<string>(GameBoard.GameIds(profile != null ? profile.Arr("widgets") : null));
             foreach (var a in s.PresenceOf(userId).Activities) if (a.Str("application_id") != null) ids.Add(a.Str("application_id"));
@@ -254,18 +256,18 @@ namespace Buzzcord
 
         static string Ext(string hash) { return hash != null && hash.StartsWith("a_") ? ".gif" : ".png"; }
 
-        async void SavePictures()
+        static string AvatarFile(Session s, User u) { return Path.Combine(PictureFolder(s, u), "avatar " + u.Avatar + Ext(u.Avatar)); }
+
+        // Also used by the modern layout's side panel. How many were new.
+        internal static async Task<int> SavePictures(Session s, string userId, string guildId, JObj profile)
         {
             var u = s.GetUser(userId);
             var jobs = new List<KeyValuePair<string, string>>(); // url, file
             string folder = PictureFolder(s, u);
             if (!string.IsNullOrEmpty(u.Avatar))
-            {
-                avatarFile = Path.Combine(folder, "avatar " + u.Avatar + Ext(u.Avatar));
                 jobs.Add(new KeyValuePair<string, string>(
-                    "https://cdn.discordapp.com/avatars/" + u.Id + "/" + u.Avatar + Ext(u.Avatar) + "?size=4096", avatarFile));
-            }
-            string banner = Banner();
+                    "https://cdn.discordapp.com/avatars/" + u.Id + "/" + u.Avatar + Ext(u.Avatar) + "?size=4096", AvatarFile(s, u)));
+            string banner = Banner(profile);
             if (banner != null)
                 jobs.Add(new KeyValuePair<string, string>(
                     "https://cdn.discordapp.com/banners/" + u.Id + "/" + banner + Ext(banner) + "?size=4096",
@@ -280,7 +282,7 @@ namespace Buzzcord
                     "https://cdn.discordapp.com/guilds/" + guildId + "/users/" + u.Id + "/avatars/" + h + Ext(h) + "?size=4096",
                     Path.Combine(folder, "server avatar (" + gname + ") " + h + Ext(h))));
             }
-            if (!Settings.GetBool("AutoSaveAvatars", true) || jobs.Count == 0) return;
+            if (!Settings.GetBool("AutoSaveAvatars", true)) return 0;
 
             int saved = 0;
             foreach (var job in jobs)
@@ -294,13 +296,13 @@ namespace Buzzcord
                 }
                 catch (Exception ex) { Program.Log("save picture: " + ex.Message); }
             }
-            if (saved > 0 && !IsDisposed) status.Text = "Saved " + saved + " full-size picture" + (saved == 1 ? "" : "s") + ".";
+            return saved;
         }
 
-        void OpenPicture()
+        internal static void OpenPicture(Session s, string userId)
         {
             var u = s.GetUser(userId);
-            string target = avatarFile != null && File.Exists(avatarFile) ? avatarFile
+            string target = !string.IsNullOrEmpty(u.Avatar) && File.Exists(AvatarFile(s, u)) ? AvatarFile(s, u)
                 : !string.IsNullOrEmpty(u.Avatar) ? "https://cdn.discordapp.com/avatars/" + u.Id + "/" + u.Avatar + Ext(u.Avatar) + "?size=4096"
                 : u.AvatarUrl(256);
             try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); }
@@ -322,7 +324,7 @@ namespace Buzzcord
             string url = e.Url.ToString();
             if (url == "about:blank") return;
             e.Cancel = true;
-            if (url.StartsWith("app://picture", StringComparison.OrdinalIgnoreCase)) { OpenPicture(); return; }
+            if (url.StartsWith("app://picture", StringComparison.OrdinalIgnoreCase)) { OpenPicture(s, userId); return; }
             if (url.StartsWith("app://profile/", StringComparison.OrdinalIgnoreCase))
             {
                 Open(s, Uri.UnescapeDataString(url.Substring(14)), null);
@@ -345,7 +347,7 @@ namespace Buzzcord
 
         // ---- page ----
 
-        string Banner()
+        static string Banner(JObj profile)
         {
             var u = profile != null ? profile.Obj("user") : null;
             var up = profile != null ? profile.Obj("user_profile") : null;
@@ -366,7 +368,7 @@ namespace Buzzcord
             long color = pu != null && pu.Has("accent_color") && pu["accent_color"] != null ? pu.Long("accent_color", -1) : -1;
             if (color < 0 && up != null && up.Has("accent_color") && up["accent_color"] != null) color = up.Long("accent_color", -1);
             if (color >= 0) accent = "#" + color.ToString("x6");
-            string banner = Banner();
+            string banner = Banner(profile);
 
             var sb = new StringBuilder();
             sb.Append(Dpi.Css(@"<!DOCTYPE html><html><head><meta http-equiv=""X-UA-Compatible"" content=""IE=edge""><meta charset=""utf-8""><style>

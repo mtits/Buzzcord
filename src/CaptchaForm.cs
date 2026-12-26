@@ -54,7 +54,7 @@ namespace Buzzcord
                     catch (Exception ex)
                     {
                         Program.Log("captcha window: " + ex);
-                        MessageBox.Show("Discord asked for a captcha, but the captcha window couldn't open:\n" + ex.Message, "Buzzcord");
+                        AppContext.Tell(null, "Discord asked for a captcha, but the captcha window couldn't open:\n" + ex.Message);
                         tcs.TrySetResult(null);
                     }
                 }, null);
@@ -89,6 +89,13 @@ namespace Buzzcord
             Shown += async (o, e) => await Start();
             FormClosed += (o, e) => result.TrySetResult(null);
             Theme.Attach(this, null);
+            if (!Flat.On) return;
+            note.Font = Flat.Font(9.5f);
+            note.Height = Dpi.S(68);
+            note.Padding = Dpi.Pad(16, 12, 16, 0);
+            border.Padding = new Padding(0);
+            view.DefaultBackgroundColor = Flat.Back;
+            Flat.Attach(this);
         }
 
         async Task Start()
@@ -137,7 +144,7 @@ namespace Buzzcord
                 return "<p style='font:13px Tahoma;padding:16px'>Discord asked for a kind of captcha Buzzcord doesn't support (" + MessageHtml.E(challenge.Str("captcha_service")) + ").</p>";
             Func<string, string> js = v => Json.Write(v).Replace("</", "<\\/");
             return @"<!DOCTYPE html><html><head><meta charset=""utf-8""><meta name=""viewport"" content=""width=device-width"">
-<style>html,body{margin:0;height:100%;background:" + (Theme.IsDark ? "#17141f" : "#fff") + @";font:13px Tahoma,Arial,sans-serif;}
+<style>html,body{margin:0;height:100%;background:" + (Flat.On ? ColorTranslator.ToHtml(Flat.Back) : Theme.IsDark ? "#17141f" : "#fff") + @";font:13px " + (Flat.On ? "'Segoe UI'," : "") + @"Tahoma,Arial,sans-serif;}
 body{display:flex;align-items:center;justify-content:center;}</style>
 <script>
 function send(m){window.chrome.webview.postMessage(m);}
