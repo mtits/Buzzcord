@@ -121,6 +121,21 @@ final class VoiceRecoveryTests: XCTestCase {
         }
     }
 
+    // The ring follows sound that plays here. Discord's "speaking" alone says nothing about that.
+    func testSpeakingFollowsSound() async throws {
+        try await FakeDiscord.inCall { d, call in
+            d.voice.say(5, ["user_id": "200", "ssrc": 99, "speaking": 1])
+            try await Task.sleep(nanoseconds: 300_000_000)
+            try check(!call.isSpeaking("200"), "looks like talking, but there's no sound from them")
+            guard let audio = call.audio else { throw CheckFailed(description: "no audio engine") }
+            for i in 1...3 { audio.receive(200, UInt16(i), AudioEngine.silenceFrame) }
+            _ = audio.mix()
+            try check(call.isSpeaking("200"), "their sound plays and the ring is off")
+            for _ in 0..<10 { _ = audio.mix() }
+            try check(!call.isSpeaking("200"), "the ring stays on after they went quiet")
+        }
+    }
+
     // A mic or speakers count as stopped after three seconds without a callback, not before.
     func testDevicePulse() {
         var p = DevicePulse()

@@ -564,8 +564,8 @@ final class AudioEngine {
         return streams[user]?.playing == true
     }
 
-    // 20 ms of interleaved stereo.
-    private func mix() -> [Int16] {
+    // 20 ms of interleaved stereo. Not private, so tests can play without speakers.
+    func mix() -> [Int16] {
         os_unfair_lock_lock(&streamLock)
         let list = Array(streams.values)
         os_unfair_lock_unlock(&streamLock)
