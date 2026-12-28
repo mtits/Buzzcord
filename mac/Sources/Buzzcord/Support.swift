@@ -19,7 +19,12 @@ enum Accounts {
         return list
     }
 
+    static var saving: (([String]) -> Void)?   // the tests' stand-in for the keychain
+
     static func save(_ tokens: [String]) {
+        if let saving { saving(tokens); return }
+        // The demo's accounts are made up, and the keychain is the real app's.
+        guard !CommandLine.arguments.contains("--demo") else { return }
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                 kSecAttrAccount as String: account]
         let data = Json.data(tokens)
@@ -347,6 +352,7 @@ func askText(title: String, message: String, initial: String = "", ok: String = 
 
 @MainActor
 func showError(_ text: String, title: String = "Buzzcord") {
+    if let m = ModernWindowController.current, m.pageReady { Task { _ = await m.question(title, text, yes: "OK", no: nil) }; return }
     let alert = NSAlert()
     alert.messageText = title
     alert.informativeText = text

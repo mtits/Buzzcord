@@ -1,7 +1,7 @@
 'use strict';
 // What the classic layout keeps in windows of its own, as parts of this one: audio, the shortcut,
-// signing in, donating, blocked people, my games, and Buzzcord's own questions. Windows only so
-// far (ModernWindows.cs); on the Mac, list.js and info.js still open the Mac's own windows.
+// signing in, donating, blocked people, my games, and Buzzcord's own questions. The host's side is
+// ModernWindows.cs on Windows and ModernWindows.swift on the Mac.
 
 // ---- Settings > General > Audio ----
 
@@ -16,8 +16,9 @@ function audioBox() {
 }
 function drawAudio(box, a) {
   const save = (k, v) => say('setAudio', k, String(v)).then(r => { a = r; return r; });
-  const devices = (label, key, names, now) => {
-    const e = h('select', { onchange: () => quiet(save(key, e.value)) }, h('option', { value: '' }, 'Windows default'), names.map(n => h('option', { value: n }, n)), now && !names.includes(now) && h('option', { value: now }, now + ' (not connected)'));
+  // Windows knows a device by its name, the Mac by an id beside the name.
+  const devices = (label, key, list, now) => {
+    const all = list.map(d => d.id ? d : { id: d, name: d }), e = h('select', { onchange: () => quiet(save(key, e.value)) }, h('option', { value: '' }, a[key + 'Default'] || 'Windows default'), all.map(d => h('option', { value: d.id }, d.name)), now && !all.some(d => d.id === now) && h('option', { value: now }, (a[key + 'Name'] || now) + ' (not connected)'));
     e.value = now || ''; return field(label, e);
   };
   const slider = (label, key, min, max, unit) => {
@@ -30,7 +31,8 @@ function drawAudio(box, a) {
   let ptt = a.ptt;
   const mode = v => { ptt = v; for (const b of modes.children) b.setAttribute('aria-pressed', String((b.dataset.v === '1') === v)); sens.row.hidden = v; keyRow.hidden = !v; place(); };
   const modes = h('div.seg', { role: 'group', 'aria-label': 'When to send my voice' }, [['Voice activity', '0'], ['Push to talk', '1']].map(([n, v]) => h('button', { type: 'button', 'data-v': v, onclick: () => { mode(v === '1'); quiet(save('ptt', v)); } }, n)));
-  const keyBtn = btn(a.keyName, () => catchKey(keyBtn, e => save('key', e.keyCode || { 3: 5, 4: 6 }[e.button]).then(r => { keyBtn.textContent = r.keyName; }))), keyRow = h('div.between', null, h('span', null, 'Key to hold while talking'), keyBtn);
+  // The Mac can only watch for the keys that are held with others, so there it's a choice of those.
+  const keyBtn = a.keys ? h('select', { 'aria-label': 'Key to hold while talking', onchange: () => quiet(save('key', keyBtn.value)) }, a.keys.map(([v, n]) => h('option', { value: v, selected: v === a.key }, n))) : btn(a.keyName, () => catchKey(keyBtn, e => save('key', e.keyCode || { 3: 5, 4: 6 }[e.button]).then(r => { keyBtn.textContent = r.keyName; }))), keyRow = h('div.between', null, h('span', null, 'Key to hold while talking'), keyBtn);
   const test = btn('Test my mic', () => mic.on ? off() : host('micTest', true).then(() => { mic.on = true; test.textContent = 'Stop the test'; meter.hidden = said.hidden = false; }, e => toast(e.message)));
   const off = () => { stopMic(); mic.show = show; show(null); };
   const show = db => {
@@ -41,7 +43,7 @@ function drawAudio(box, a) {
   mic.show = show;
   fill(box, h('h3', null, 'Audio'), h('div.two', null, devices('Microphone', 'input', a.inputs, a.input), devices('Speakers or headphones', 'output', a.outputs, a.output)),
     h('div.field', null, h('span', null, 'When to send my voice'), modes), sens.row, keyRow, gain.row, h('div.acts.mictest', null, test, meter), said,
-    toggle('Join calls muted', a.joinMuted, v => quiet(save('joinMuted', v ? '1' : '0'))), h('p.dim', null, 'Headphones work best. Buzzcord has no echo cancellation yet.'));
+    toggle('Join calls muted', a.joinMuted, v => quiet(save('joinMuted', v ? '1' : '0'))), h('p.dim', null, MAC ? 'Buzzcord cancels echo whenever macOS can do that with your mic and speakers. If others hear themselves, use headphones.' : 'Headphones work best. Buzzcord has no echo cancellation yet.'));
   mode(a.ptt);
 }
 // The next key (or side mouse button) pressed goes to f. Escape, or a click elsewhere, gives up.
@@ -59,10 +61,12 @@ function catchKey(b, f) {
 
 async function hotkeyDialog() {
   let k = await say('hotkey').catch(() => null); if (!k) return;
-  const note = h('p.err', { role: 'alert' }), use = (...x) => say('setHotkey', ...x).then(r => { k = r; pick.textContent = r.text; pick.disabled = !r.on; on.input.checked = r.on; note.textContent = r.problem || ''; }, () => { });
-  const pick = btn(k.text, () => catchKey(pick, e => use(true, (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.shiftKey ? 4 : 0) | (e.metaKey ? 8 : 0), e.keyCode))), on = toggle('Use a shortcut', k.on, v => use(v));
+  const note = h('p.err', { role: 'alert' }), drawn = r => { k = r; pick.textContent = r.text; pick.disabled = !r.on; on.input.checked = r.on; note.textContent = r.problem || ''; }, use = (...x) => say('setHotkey', ...x).then(drawn, () => { });
+  // On the Mac the app listens: a page isn't told about keys the menu bar uses.
+  const listen = () => { pick.textContent = 'Press the new keys…'; pick.classList.add('primary'); return say('catchHotkey').then(drawn, () => { pick.textContent = k.text; }).then(() => pick.classList.remove('primary')); };
+  const pick = btn(k.text, () => MAC ? listen() : catchKey(pick, e => use(true, (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.shiftKey ? 4 : 0) | (e.metaKey ? 8 : 0), e.keyCode))), on = toggle('Use a shortcut', k.on, v => use(v));
   pick.dataset.combo = '1'; pick.disabled = !k.on;
-  dialog('Keyboard shortcut', [h('p', null, 'Brings Buzzcord forward from any app.'), on, h('div.between', null, h('span', null, 'Shortcut'), pick), h('p.dim', null, 'Click it and press the new keys. It needs Ctrl, Alt or Win.'), note], [['Done', null, 'primary']]);
+  dialog('Keyboard shortcut', [h('p', null, 'Brings Buzzcord forward from any app.'), on, h('div.between', null, h('span', null, 'Shortcut'), pick), h('p.dim', null, 'Click it and press the new keys. It needs ' + (MAC ? 'Command, Option or Control.' : 'Ctrl, Alt or Win.')), note], [['Done', null, 'primary']]);
 }
 function arrangeDialog() {
   let order = S.settings.order.slice(); const list = h('div');
@@ -83,7 +87,7 @@ async function donateDialog() {
     pic.hidden = was; if (was) return; b.setAttribute('aria-pressed', 'true'); fill(pic, src ? h('img', { src, alt: name + ' QR code' }) : null, h('p.dim', null, src ? text : 'The QR code is missing from this copy of Buzzcord.'));
   }); return b; };
   const choices = h('div.choices', null, btn('PayPal (international)', () => host('openUrl', l.paypal)), qr('GCash (Philippines)', l.gcash, 'Scan with GCash, or any bank app that takes InstaPay QR.'), qr('Bank transfer (Philippines)', l.bank, 'Scan with your bank’s app (InstaPay QR).'));
-  dialog('Buy me a coffee', [h('p', null, 'Buzzcord is free, with no ads and no tracking. If it made your day a little better, a small tip keeps it going and helps pay for code signing, so Windows stops warning about it.'), choices, pic]);
+  dialog('Buy me a coffee', [h('p', null, 'Buzzcord is free, with no ads and no tracking. If it made your day a little better, a small tip keeps it going and helps pay for code signing, so ' + (MAC ? 'macOS' : 'Windows') + ' stops warning about it.'), choices, pic]);
 }
 on('donate', donateDialog);
 

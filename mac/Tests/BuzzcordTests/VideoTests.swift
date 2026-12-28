@@ -224,11 +224,11 @@ final class CallVideoTests: XCTestCase {
 
     func testCamera() async throws {
         try await FakeDiscord.inCall { d, call in
-            // Before any video: "I have none", and "I want none".
+            // Before any video: "I have none", and "send everything", because less than that silences people.
             try await until("no video state", 3) { !d.voice.seen.states.isEmpty && !d.voice.seen.asks.isEmpty }
             let none = d.voice.seen.states[0]
             try check(none.long("video_ssrc", -1) == 0 && none.long("rtx_ssrc", -1) == 0 && none.objs("streams").isEmpty && none.long("audio_ssrc") > 0, "first video state: \(none)")
-            try check(d.voice.seen.asks[0].long("any", -1) == 0, "asked for video before a window shows it")
+            try check(d.voice.seen.asks[0].long("any", -1) == 100, "asked the voice server to hold things back; that silences people")
 
             let friend = try await Friend(d, "900", .camera)
             defer { friend.line.stop() }
@@ -249,7 +249,7 @@ final class CallVideoTests: XCTestCase {
             let on = d.voice.seen.states.last ?? [:], stream = on.objs("streams").first ?? [:]
             try check(on.long("video_ssrc") > 0 && stream.long("rtx_ssrc") == on.long("rtx_ssrc") && stream.long("max_bitrate") == 2_500_000 && stream.bool("active")
                       && stream.obj("max_resolution")?.long("height") == 720, "video state: \(on)")
-            try check(d.voice.seen.asks.last?.long("any") == 100, "the window is open and no video was asked for")
+            try check(d.voice.seen.asks.count == 1, "opening the window changes nothing for the voice server: \(d.voice.seen.asks)")
 
             d.voice.set { $0.losePercent = 8 }
             try await flows("video stopped at 8% packet loss", 6) { friend.pictures }
@@ -266,6 +266,16 @@ final class CallVideoTests: XCTestCase {
             try await flows("our camera didn't come back in a new session", 8) { friend.pictures }
             try await flows("their camera didn't come back in a new session", 8) { seen.count }
             print("Camera: \(d.voice.seen.lost) packets lost on the way, \(friend.pictures) and \(seen.count) pictures seen, through a resume and a new session")
+
+            // No window: their video still arrives and goes nowhere, until a window shows it again.
+            call.video.show(false)
+            try await Task.sleep(nanoseconds: 300_000_000)
+            let dropped = seen.count
+            try await Task.sleep(nanoseconds: 400_000_000)
+            try check(seen.count == dropped, "video is still used with no window showing it")
+            call.video.show(true)
+            try await flows("their camera didn't come back with the window", 5) { seen.count }
+            try check(d.voice.seen.asks.allSatisfy { $0.long("any", -1) == 100 }, "asked the voice server to hold things back: \(d.voice.seen.asks)")
 
             call.video.setCamera(false)
             try await Task.sleep(nanoseconds: 300_000_000)

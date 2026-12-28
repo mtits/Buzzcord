@@ -2,7 +2,7 @@
 // Puts the pieces together: what the host sends, the keyboard, and the start.
 
 on('accounts', keys => {
-  S.order = keys;
+  S.order = keys; S.starting = false;
   for (const k of [...S.accounts.keys()]) if (!keys.includes(k)) S.accounts.delete(k);
   for (const k of keys) if (!S.accounts.has(k)) S.accounts.set(k, { key: k, ready: false });
   if (CV && !keys.includes(CV.a)) closeChat();
@@ -50,13 +50,16 @@ function nextChat(step) {
 // The Mac's menu bar, for what only the page can do.
 const ACTS = {
   add: () => addFriend(''), jump: () => searchFor(''), find: () => CV ? searchChat() : searchFor(''), search: () => searchChat(), info: () => toggleInfo(),
-  older: () => { if (CV) CV.scroller.scrollTop = 0; }, next: () => nextChat(1), previous: () => nextChat(-1)
+  older: () => { if (CV) CV.scroller.scrollTop = 0; }, next: () => nextChat(1), previous: () => nextChat(-1),
+  voice: () => settingsDialog('General'), hotkey: () => hotkeyDialog(), arrange: () => arrangeDialog(), presence: () => presenceDialog(),
+  status: () => ready() && customStatus(acc()), blocked: () => ready() && blockedDialog(acc()), me: () => ready() && showPerson(acc(), acc().me)
 };
+const ready = () => acc() && acc().ready;
 on('act', name => { if (!$('.layer')) ACTS[name](); });
 addEventListener('error', e => host('log', e.message + ' ' + (e.error && e.error.stack || '')).catch(() => { }));
 addEventListener('unhandledrejection', e => { if (e.reason && e.reason.stack && !/^Error: /.test(e.reason.stack)) host('log', e.reason.stack).catch(() => { }); });
 
 (async () => {
   bridge.listen(receive); buildSide(); drawChat();
-  const r = await host('ready'); S.settings = r.settings; paint(r.dark); drawRail(); drawSide(); searchBox.blur();
+  const r = await host('ready'); S.settings = r.settings; S.starting = !!r.starting; if (S.starting) drawChat(); paint(r.dark); drawRail(); drawSide(); searchBox.blur();
 })();

@@ -146,6 +146,7 @@ enum ModernDemo {
         let q = Dictionary((parts.queryItems ?? []).map { ($0.name, $0.value ?? "") }) { $1 }
         let way = parts.path.split(separator: "/").map(String.init), a = (NSApp.delegate as? AppDelegate)?.accounts.first ?? sessions.first
         if way.starts(with: ["users", "@me", "mentions"]) { return Array((history[general] ?? []).filter { !$0.objs("mentions").isEmpty }.reversed()) }
+        if way.count == 3, way[0] == "users", way[2] == "profile" { return profile(way[1], q["guild_id"]) }
         guard way.count >= 3, way[0] == "channels" || way[0] == "guilds" else { return nil }
         let id = way[1]
         if way[2] == "messages", way.last == "search" {
@@ -177,6 +178,18 @@ enum ModernDemo {
         default: break
         }
         return nil
+    }
+
+    private static func profile(_ id: String, _ guild: String?) -> JObj {
+        for (g, name) in [("701", "Star Courier"), ("702", "Tide Pools"), ("703", "Lantern Keep")] { GameBoard.remember(.init(id: g, name: name)) }
+        var o: JObj = ["user": user(id).merging(["accent_color": 0x2A9D8F]) { $1 },
+                       "user_profile": ["bio": "Sails on weekends. **Always** up for a night run ⛵", "pronouns": "they/them"],
+                       "widgets": [["data": ["type": "favorite_games", "games": [["game_id": "701", "comment": "Best with friends", "tags": ["team_player"]]]]],
+                                   ["data": ["type": "played_games", "games": [["game_id": "702"], ["game_id": "703"]]]]] as [Any],
+                       "mutual_guilds": [["id": server, "nick": "Captain"]], "mutual_friends": [user(otto), user(juno)],
+                       "connected_accounts": [["type": "github", "name": "made-up", "id": "1", "verified": true], ["type": "spotify", "name": "Made Up"]]]
+        if guild != nil { o["guild_member"] = ["nick": "Captain", "joined_at": "2024-03-05T10:20:30.123000+00:00"] }
+        return o
     }
 
     static var sessions: [AccountController] = []   // the tests' accounts, which have no app delegate
@@ -222,6 +235,7 @@ enum ModernDemo {
             await run("openServer(acc(), '\(server)')")
             m.event("open", ["key": s.tokenKey, "channel": general])
             await wait(0.5)
+            sendMembers(s)   // one for each channel opened: opening the server opened one too
             sendMembers(s)
             await save("server")
             if let c = s.findChannel("914"), let call = ModernModel.call(VoiceCall(session: s, channel: c)) {   // made, never joined
@@ -235,6 +249,34 @@ enum ModernDemo {
                 await save(name)
                 await run("document.querySelectorAll('.layer').forEach(l => l.close ? l.close() : l.remove())")
             }
+            await run("showPerson(acc(), '\(mia)')")
+            await save("profile")
+            await run("showPerson(acc(), acc().me)")
+            await save("my-games")
+            await run("hideInfo()")
+            for (name, open) in [("shortcut", "hotkeyDialog()"), ("arrange", "arrangeDialog()"), ("presence", "presenceDialog()"), ("donate", "donateDialog()"), ("blocked", "blockedDialog(acc())"),
+                                 ("question", "emit('ask', { id: 'demo', title: 'Buzzcord 9.9 is ready to install', text: 'Restart now to update? Otherwise it installs the next time Buzzcord starts.', yes: 'Restart to update', no: 'Later' })")] {
+                await run(open)
+                await save(name)
+                await run("document.querySelectorAll('.layer').forEach(l => l.close ? l.close() : l.remove())")
+            }
+            // The ringing call is a window of its own. Quietly, and gone again at once.
+            if let c = s.findChannel(dm) {
+                let sounds = Prefs.d.object(forKey: "Sounds")
+                Prefs.set("Sounds", false)
+                IncomingCallWindowController.show(m.seats[0].account, c)
+                await wait(0.8)
+                if let v = NSApp.windows.first(where: { $0.title == "Incoming call" && $0.isVisible })?.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+                    v.cacheDisplay(in: v.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("ringing-\(theme).png"))
+                }
+                IncomingCallWindowController.dismiss(m.seats[0].account, dm)
+                Prefs.set("Sounds", sounds)
+            }
+            m.event("accounts", [String]())
+            await save("no-account")
+            m.sendAccounts()
+            for seat in m.seats { seat.sent = ""; m.sendState(seat) }
             for tab in ["Look", "Notifications", "Saving", "General", "About"] {
                 await run("settingsDialog(); [...document.querySelectorAll('.layer .tab')].find(b => b.textContent === '\(tab)').click()")
                 await save("settings-" + tab.lowercased())

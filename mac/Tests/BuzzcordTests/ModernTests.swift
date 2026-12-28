@@ -122,6 +122,16 @@ final class ModernTests: XCTestCase {
         XCTAssertEqual(e.str("html")?.contains("<script"), false)
     }
 
+    // The classic list: someone waiting for an answer comes before every group, wherever Requests is in the order.
+    func testIncomingRequestsComeFirst() {
+        let s = Self.fakeSession(), all = Set(GroupOrder.defaultOrder)
+        func groups() -> [String] { BuddyRows.build(s, collapsed: all, openGuilds: []).compactMap { if case .group(let key, _) = $0.kind { return key } else { return nil } } }
+        XCTAssertEqual(groups().first, "Requests")
+        XCTAssertEqual(groups().filter { $0 == "Requests" }.count, 1)
+        s.inject("RELATIONSHIP_REMOVE", ["id": "205", "type": 3])
+        XCTAssertEqual(groups().last, "Requests", "one you sent stays in its place")
+    }
+
     func testReplyDoesNotQuoteSomeoneBlocked() throws {
         let s = Self.fakeSession()
         func reply() throws -> JObj {

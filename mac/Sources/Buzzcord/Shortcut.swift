@@ -61,13 +61,17 @@ final class GlobalShortcut {
     private var ref: EventHotKeyRef?
     private var handler: EventHandlerRef?
 
+    // The one chosen, also while it's turned off.
+    static var saved: Combo {
+        let d = Prefs.d
+        guard let code = d.object(forKey: "ShortcutKeyCode") as? NSNumber, let mods = d.object(forKey: "ShortcutModifiers") as? NSNumber else { return .standard }
+        return Combo(keyCode: code.uint32Value, modifiers: mods.uint32Value, key: d.string(forKey: "ShortcutKey") ?? "?")
+    }
+
     // nil when turned off.
     static var combo: Combo? {
         get {
-            if Prefs.bool("ShortcutOff", false) { return nil }
-            let d = UserDefaults.standard
-            guard let code = d.object(forKey: "ShortcutKeyCode") as? NSNumber, let mods = d.object(forKey: "ShortcutModifiers") as? NSNumber else { return .standard }
-            return Combo(keyCode: code.uint32Value, modifiers: mods.uint32Value, key: d.string(forKey: "ShortcutKey") ?? "?")
+            Prefs.bool("ShortcutOff", false) ? nil : saved
         }
         set {
             Prefs.set("ShortcutOff", newValue == nil)

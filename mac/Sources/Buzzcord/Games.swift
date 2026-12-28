@@ -33,6 +33,7 @@ enum GameBoard {
     @MainActor private static var cache: [String: Game] = [:]
 
     @MainActor static func cached(_ appId: String) -> Game? { cache[appId] }
+    @MainActor static func remember(_ g: Game) { cache[g.id] = g }   // the demo's made-up games
 
     // Name and picture of a game, from Discord's public application info. Cached.
     @MainActor static func info(_ appId: String) async -> Game {

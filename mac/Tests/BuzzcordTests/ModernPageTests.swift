@@ -11,11 +11,16 @@ final class ModernPageTests: XCTestCase {
     private var m: ModernWindowController!
     private var asked: [(method: String, path: String, body: Any?)] = []
     private var saved: [String: Any?] = [:]
+    private var keychain: [[String]] = []   // what would have been saved there
 
     override func setUp() async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
-        keep(["Layout", "Sounds", "Banners", "AutoSaveDMs", "AutoSaveGroups", "ArchiveChats", "Theme", "SendTyping", "ShowMembers", "Modern.Tab", "AlertsPausedUntil", "QuietWhileGaming"])
+        keep(["Layout", "Sounds", "Banners", "AutoSaveDMs", "AutoSaveGroups", "ArchiveChats", "Theme", "SendTyping", "ShowMembers", "Modern.Tab", "AlertsPausedUntil", "QuietWhileGaming",
+              "NoticeAccepted", "GroupOrder", "VoicePushToTalk", "VoicePttKey", "VoiceSensitivity", "VoiceGain", "VoiceJoinMuted", "ShortcutOff", "ShortcutKeyCode", "ShortcutModifiers", "ShortcutKey"])
+        Prefs.set("NoticeAccepted", true)
         for k in ["Sounds", "Banners", "AutoSaveDMs", "AutoSaveGroups", "ArchiveChats"] { Prefs.set(k, false) }
+        keychain = []
+        Accounts.saving = { [weak self] in self?.keychain.append($0) }
         app = AppDelegate()
         m = app.startModern(keepsData: false)
         m.window?.alphaValue = 0
@@ -34,6 +39,7 @@ final class ModernPageTests: XCTestCase {
         app = nil
         m = nil
         Api.stub = nil
+        Accounts.saving = nil
         ModernDemo.sessions = []
         for (k, v) in saved { Prefs.set(k, v) }
         for k in Prefs.d.dictionaryRepresentation().keys where k.contains(".demo-robin") || k.contains(".demo-work") { Prefs.set(k, nil) }
@@ -91,7 +97,8 @@ final class ModernPageTests: XCTestCase {
         await m.give([file])
         try await js("""
             const k = S.cur;
-            await host('person', k, '\(ModernDemo.mia)'); await host('unread'); await host('alerts', k); await host('mentions', k, null);
+            await host('person', k, '\(ModernDemo.mia)'); await host('about', k, '\(ModernDemo.mia)', '\(ModernDemo.server)'); await host('unread'); await host('alerts', k);
+            await host('audio'); await host('hotkey'); await host('presence'); await host('links'); await host('order', k, k, 'demo-work'); await host('mentions', k, null);
             await host('guild', k, '\(ModernDemo.server)'); await host('open', k, '\(ModernDemo.general)'); await host('history', k, '\(ModernDemo.general)', '', '');
             await host('find', k, 'clips'); await host('set', 'theme', 'system'); await host('search', k, '\(ModernDemo.dm)', 'sunset', false, 0);
             """)
@@ -275,6 +282,209 @@ final class ModernPageTests: XCTestCase {
         XCTAssertFalse(asked.contains { $0.path.hasSuffix("/typing") }, "Show Others When I'm Typing is off")
     }
 
+    // MARK: - the windows that are part of the page (ui/windows.js)
+
+    private func text(_ selector: String) async throws -> String {
+        try await js("return document.querySelector('\(selector)')?.textContent || ''") as? String ?? ""
+    }
+
+    private func closeDialogs() async throws { try await js("document.querySelectorAll('.layer').forEach(l => l.close ? l.close() : l.remove())") }
+
+    func testFullProfileInThePanel() async throws {
+        try await pageUp()
+        try await js("showPerson(acc(), '\(ModernDemo.mia)', '\(ModernDemo.server)')")
+        try await until("document.querySelector('#info').textContent.includes('Tide Pools')", "the rest of the profile")
+        let shown = try await text("#info")
+        for t in ["Always up for a night run", "they/them", "Member of Harbor Club since", "March 5, 2024", "As Captain", "Favorite", "Star Courier", "Team player", "Best with friends", "GitHub", "2 mutual friends", "Otto", "1 mutual server"] {
+            XCTAssertTrue(shown.contains(t), "\(t) isn't in \(shown)")
+        }
+        XCTAssertFalse(shown.contains("Add a game"), "someone else's lists can't be changed")
+        XCTAssertTrue(asked.contains { $0.path == "/users/\(ModernDemo.mia)/profile?with_mutual_guilds=true&with_mutual_friends=true&guild_id=\(ModernDemo.server)" })
+        // Asked for once, however often it's drawn.
+        try await js("hideInfo(); showPerson(acc(), '\(ModernDemo.mia)', '\(ModernDemo.server)')")
+        try await until("document.querySelector('#info').textContent.includes('Tide Pools')", "it again")
+        XCTAssertEqual(asked.filter { $0.path.hasPrefix("/users/\(ModernDemo.mia)/profile") }.count, 1)
+        // Yours, from an alert or the menu bar: with every list, empty or not.
+        app.accounts[0].showProfile(ModernDemo.me, guildId: nil)
+        try await until("document.querySelector('#info').textContent.includes('Want to Play') && document.querySelector('#info').textContent.includes('Add a game')", "my own lists")
+    }
+
+    func testRefusedProfileSaysWhy() async throws {
+        let answer = Api.stub
+        Api.stub = { method, path, body in
+            if path.contains("/profile?") { throw ApiError(status: 403, body: nil, raw: "") }
+            return try answer?(method, path, body)
+        }
+        try await pageUp()
+        try await js("showPerson(acc(), '\(ModernDemo.wren)')")
+        try await until("document.querySelector('#info').textContent.includes('Discord only shares full profiles of friends')", "why there's no more")
+    }
+
+    func testAServerOpensWhereYouLeftIt() async throws {
+        try await pageUp()
+        try await js("openServer(acc(), '\(ModernDemo.server)')")
+        try await until("CV && CV.c && CV.id === '909'", "its first channel")
+        try await js("openChat(S.cur, '\(ModernDemo.general)')")
+        try await until("CV && CV.c && CV.id === '\(ModernDemo.general)'", "general")
+        try await js("leaveServer(acc()); openChat(S.cur, '\(ModernDemo.dm)')")
+        try await until("CV && CV.c && CV.id === '\(ModernDemo.dm)'", "Mia")
+        try await js("openServer(acc(), '\(ModernDemo.server)')")
+        try await until("CV && CV.c && CV.id === '\(ModernDemo.general)'", "general, the last one used there")
+        XCTAssertEqual(ModernModel.startChannel(robin, try XCTUnwrap(robin.guilds["930"])), "931", "another server has its own")
+    }
+
+    // The page sends the account on screen first, then the new order; only the order counts.
+    func testAccountsAreDraggedIntoAnotherOrder() async throws {
+        try await pageUp()
+        try await js("""
+            const first = document.querySelector('#rail [data-key="demo-robin"]'), to = document.querySelector('#rail [data-key="demo-work"]').getBoundingClientRect(), r = first.getBoundingClientRect();
+            const go = (t, y, el = window) => el.dispatchEvent(new PointerEvent(t, { bubbles: true, button: 0, clientX: r.left + 9, clientY: y }));
+            go('pointerdown', r.top + 9, first); go('pointermove', r.top + 30); go('pointermove', to.bottom + 4); go('pointerup', to.bottom + 4);
+            """)
+        for _ in 0..<40 where keychain.isEmpty { try await Task.sleep(nanoseconds: 50_000_000) }
+        XCTAssertEqual(app.accounts.map { $0.session.tokenKey }, ["demo-work", "demo-robin"])
+        XCTAssertEqual(m.seats.map { $0.session.tokenKey }, ["demo-work", "demo-robin"])
+        XCTAssertEqual(keychain, [["demo-work.made.up", "demo-robin.made.up"]])
+        try await until("S.order.join() === 'demo-work,demo-robin' && S.cur === 'demo-robin'", "the page, still on the same account")
+    }
+
+    func testAcceptingAStrangersRequestSaysYouMeanIt() async throws {
+        try await pageUp()
+        try await js("await host('accept', S.cur, '\(ModernDemo.theo)'); await host('accept', S.cur, '777')")
+        let puts = asked.filter { $0.method == "PUT" && $0.path.contains("/relationships/") }
+        XCTAssertEqual(puts.map { $0.path.components(separatedBy: "/").last }, [ModernDemo.theo, "777"])
+        XCTAssertEqual((puts.first?.body as? JObj)?.bool("confirm_stranger_request"), true)
+        XCTAssertEqual((puts.last?.body as? JObj)?.count, 0, "a new request has nothing to confirm")
+    }
+
+    func testAudioSettings() async throws {
+        try await pageUp()
+        try await js("settingsDialog('General')")
+        try await until("document.querySelectorAll('.audio select').length === 3 && document.querySelector('.audio').textContent.includes('System default')", "the devices and the push-to-talk keys")
+        try await js("[...document.querySelectorAll('.audio .seg button')].find(b => b.textContent === 'Push to talk').click()")
+        for _ in 0..<40 where !VoiceManager.pushToTalk { try await Task.sleep(nanoseconds: 50_000_000) }
+        XCTAssertTrue(VoiceManager.pushToTalk)
+        let r = try await js("await host('setAudio', 'key', 'fn'); await host('setAudio', 'sensitivity', '-200'); const a = await host('setAudio', 'gain', '150'); return { a, bad: await host('setAudio', 'key', '65').catch(e => e.message) }") as? JObj
+        XCTAssertEqual(r?.obj("a")?.str("key"), "fn")
+        XCTAssertEqual([r?.obj("a")?.long("sensitivity"), r?.obj("a")?.long("gain")], [-80, 150])
+        XCTAssertEqual(r?.str("bad"), "Push to talk can't use that key.")
+        XCTAssertEqual([VoiceManager.sensitivity, Float(VoiceManager.gainPercent)], [-80, 150])
+    }
+
+    func testShortcutAndGroupOrder() async throws {
+        defer { GlobalShortcut.shared.unregister() }
+        try await pageUp()
+        try await js("hotkeyDialog()")
+        try await until("document.querySelector('.layer [data-combo]')", "the dialog")
+        try await js("document.querySelector('.layer [data-combo]').click()")
+        for _ in 0..<40 where m.extras.wait == nil { try await Task.sleep(nanoseconds: 50_000_000) }
+        m.caught(.init(keyCode: 105, modifiers: 0x1900, key: "F13"))   // Command, Option, Control
+        try await until("document.querySelector('.layer [data-combo]').textContent === '⌃⌥⌘F13'", "the new shortcut")
+        XCTAssertEqual(GlobalShortcut.combo?.keyCode, 105)
+        let r = try await js("""
+            const p = host('catchHotkey'); return { off: await host('setHotkey', false), p: !!p };
+            """) as? JObj
+        XCTAssertEqual(r?.obj("off")?.bool("on"), false)
+        XCTAssertEqual(r?.obj("off")?.str("text"), "⌃⌥⌘F13", "kept for when it's turned on again")
+        m.caught(.init(keyCode: 0, modifiers: 0x200, key: "A"))   // only Shift
+        XCTAssertNil(GlobalShortcut.combo)
+        try await closeDialogs()
+
+        let other = Array(GroupOrder.defaultOrder.reversed())
+        let now = try await js("await host('setOrder', 'nonsense', \(other.map { "'\($0)'" }.joined(separator: ","))); return S.settings.order.map(o => o.id)") as? [String]
+        XCTAssertEqual(GroupOrder.current, other)
+        XCTAssertEqual(now, other, "the page has it by the time it's answered")
+        try await js("arrangeDialog(); [...document.querySelectorAll('.layer button')].find(b => b.textContent === 'Default order').click()")
+        try await until("document.querySelector('.layer .item').textContent.includes('Favorites')", "the default order")
+        XCTAssertEqual(GroupOrder.current, GroupOrder.defaultOrder)
+    }
+
+    func testQuestionsArePartOfTheWindow() async throws {
+        try await pageUp()
+        let yes = Task { await question("Update ready", "Restart now?", yes: "Restart", no: "Later") }
+        try await until("document.querySelector('.layer')?.textContent.includes('Restart now?')", "the question")
+        try await js("[...document.querySelectorAll('.layer button')].find(b => b.textContent === 'Restart').click()")
+        let first = await yes.value
+        XCTAssertTrue(first)
+
+        // One that's still open when the page starts over is asked again; closing it means no.
+        let no = Task { await question("Sign out?", "Really?", yes: "Sign out", no: "Cancel") }
+        try await until("document.querySelector('.layer')?.textContent.includes('Really?')", "the second question")
+        try? await js("location.reload()")
+        try await until("acc()?.ready && document.querySelector('.layer')?.textContent.includes('Really?')", "it again, on the new page")
+        try await closeDialogs()
+        let second = await no.value
+        XCTAssertFalse(second)
+
+        showError("It went wrong.", title: "Oh no")
+        try await until("document.querySelector('.layer')?.textContent.includes('It went wrong.') && document.querySelectorAll('.layer .row-end button').length === 1", "a message with one button")
+        try await closeDialogs()
+        XCTAssertTrue(NSApp.modalWindow == nil)
+    }
+
+    func testAddingAnAccount() async throws {
+        try await pageUp()
+        var auth: RemoteAuth?, tokens: [String] = []
+        m.extras.startAuth = { auth = $0 }
+        m.extras.signedIn = { tokens.append($0) }
+        try await js("window.__all = ''; const r = window.__receive; window.__receive = t => { window.__all += t; r(t); }")
+        app.showLogin()
+        try await until("document.querySelector('.layer .qr.code')", "the sign-in dialog")
+        for _ in 0..<40 where auth == nil { try await Task.sleep(nanoseconds: 50_000_000) }
+        auth?.onQr?("https://discord.com/ra/made-up")
+        try await until("document.querySelector('.qr.code img')?.src.startsWith('data:image/png')", "the code")
+        auth?.onScanned?("robin.two", "")
+        try await until("document.querySelector('.layer').textContent.includes('Hi robin.two!')", "who scanned it")
+        auth?.onSuccess?("qr.secret.token")
+        try await until("!document.querySelector('.layer')", "the dialog closed")
+        XCTAssertEqual(tokens, ["qr.secret.token"])
+        let all = try await js("return window.__all") as? String ?? ""
+        XCTAssertTrue(all.contains("ev|signin|"))
+        XCTAssertFalse(all.contains("secret"), "the token stays here")
+
+        let answer = Api.stub
+        Api.stub = { method, path, body in
+            if path == "/users/@me" { throw ApiError(status: 401, body: nil, raw: "") }
+            return try answer?(method, path, body)
+        }
+        let refused = try await js("return await host('signIn', 'token', 'nope').catch(e => e.message)") as? String
+        XCTAssertEqual(refused, "Discord didn't accept that token.")
+        XCTAssertEqual(tokens.count, 1)
+    }
+
+    func testWithoutAnAccountTheWindowOffersToSignIn() async throws {
+        try await pageUp()
+        for a in app.accounts { app.removeAccount(a) }
+        try await until("document.querySelector('.welcome')?.textContent.includes('No account yet')", "a way to sign in")
+        let left = try await text("#side")
+        XCTAssertFalse(left.contains("Robin") || left.contains("Signing in"), left)
+        XCTAssertNil(app.login, "not the classic sign-in window")
+        XCTAssertEqual(m.window?.isVisible, true)
+        XCTAssertEqual(keychain.last, [])
+    }
+
+    // The menu bar's items for these open the page's version, never the classic window.
+    func testMenuBarOpensThePagesOwnDialogs() async throws {
+        try await pageUp()
+        for (what, words) in [(ModernWindowController.Act.voice, "Audio"), (.hotkey, "Keyboard shortcut"), (.arrange, "Arrange groups"), (.presence, "Rich presence"), (.status, "Status message"), (.blocked, "Kit")] {
+            m.act(what)
+            try await until("document.querySelector('.layer')?.textContent.includes('\(words)')", "\(what)")
+            try await closeDialogs()
+        }
+        m.act(.me)
+        try await until("!document.querySelector('#info').hidden && document.querySelector('#info').textContent.includes('@robin')", "my profile")
+        app.donate(nil)
+        try await until("document.querySelector('.layer')?.textContent.includes('macOS stops warning')", "donating")
+    }
+
+    func testConnectedAccountLinks() {
+        XCTAssertEqual(ModernModel.linkUrl("github", "a b/../c", nil), "https://github.com/a%20b%2F..%2Fc")
+        XCTAssertEqual(ModernModel.linkUrl("steam", "x", "765"), "https://steamcommunity.com/profiles/765")
+        XCTAssertNil(ModernModel.linkUrl("steam", "x", nil))
+        XCTAssertNil(ModernModel.linkUrl("battlenet", "x", "1"))
+        XCTAssertEqual(["twitter", "steam", nil].map(ModernModel.linkTitle), ["X", "Steam", "?"])
+    }
+
     // MARK: - files
 
     private func scratch(_ name: String, _ data: Data, size: UInt64? = nil) throws -> URL {
@@ -443,12 +653,12 @@ final class ModernPageTests: XCTestCase {
                 if let r = Range(hit.range(at: 1), in: text) { into.insert(String(text[r])) }
             }
         }
-        for name in ModernPage.files where name.hasSuffix(".js") && name != "windows.js" {   // that one is Windows only so far
+        for name in ModernPage.files where name.hasSuffix(".js") {
             let text = try String(contentsOf: ModernTests.ui.appendingPathComponent(name), encoding: .utf8)
             try find(#"\b(?:host|say|do_)\('(\w+)'"#, text, &functions)
             try find(#"\bhostWith\(\[[^\]]*\], '(\w+)'"#, text, &functions)                              // dropped files
             try find(#"\b(?:act|b)\((?:[^()']|'[^']*')*?, '(accept|remove|mute|deafen|hangup)'"#, text, &functions)   // buttons that take the name
-            try find(#"\b(?:set|save)\('(\w+)',"#, text, &settings)
+            if name != "windows.js" { try find(#"\b(?:set|save)\('(\w+)',"#, text, &settings) }   // it saves audio's own, with setAudio
             try find(#"'set', '(\w+)'"#, text, &settings)
             try find(#"'do', '(\w+)'"#, text, &commands)
             if name == "info.js" {
@@ -459,7 +669,6 @@ final class ModernPageTests: XCTestCase {
                 try find(#"(\w+): \(\) =>"#, String(text[table.upperBound..<end.lowerBound]), &acts)
             }
         }
-        functions.subtract(["about", "order", "picture", "pictures"])   // Windows only so far: the page asks MAC first
         XCTAssertEqual(functions, Set(AppCall.allCases.map(\.rawValue) + AccountCall.allCases.map(\.rawValue) + ChatCall.allCases.map(\.rawValue)))
         XCTAssertEqual(settings, Set(ModernSetting.allCases.map(\.rawValue)))
         XCTAssertEqual(commands, Set(Doing.allCases.map(\.rawValue)))

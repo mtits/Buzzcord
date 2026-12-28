@@ -44,7 +44,9 @@ final class ModernWindowController: AccountWindowController, NSWindowDelegate, W
     private var flushing = false, pushing = false
     private var membersDirty = false, callDirty = true, settingsDirty = false
     private var sentCall = "", sentSettings = ""
-    private var pending: (name: String, value: JObj)?   // a chat or the inbox, asked for before the page was up
+    private var pending: [(name: String, value: JObj)] = []   // a chat, the inbox or a dialog, asked for before the page was up
+    let extras = Extras()   // ModernWindows.swift
+    private(set) static weak var current: ModernWindowController?   // while the modern layout is the one in use
     private var watchers: Set<AnyCancellable> = []
     private var callWatch: AnyCancellable?
     private var appearance: NSKeyValueObservation?
@@ -53,6 +55,7 @@ final class ModernWindowController: AccountWindowController, NSWindowDelegate, W
 
     init(app: AppDelegate, keepsData: Bool = true) {
         self.app = app
+        defer { Self.current = self }
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(ModernPage(), forURLScheme: ModernPage.scheme)
         config.websiteDataStore = keepsData ? .default() : .nonPersistent()
@@ -138,7 +141,16 @@ final class ModernWindowController: AccountWindowController, NSWindowDelegate, W
         sendAccounts()
     }
 
-    private func sendAccounts() { event("accounts", seats.map { $0.session.tokenKey }) }
+    // Not while the accounts are still being read: none yet isn't none.
+    func sendAccounts() { if app?.starting != true || !seats.isEmpty { event("accounts", seats.map { $0.session.tokenKey }) } }
+
+    // As the app has them, after one was dragged to another place.
+    func sortSeats() {
+        let order = (app?.accounts ?? []).map { ObjectIdentifier($0) }
+        func place(_ s: Seat) -> Int { order.firstIndex(of: ObjectIdentifier(s.account)) ?? order.count }
+        seats.sort { place($0) < place($1) }
+        sendAccounts()
+    }
 
     // MARK: - what the sessions tell (see AccountController)
 
@@ -277,6 +289,8 @@ final class ModernWindowController: AccountWindowController, NSWindowDelegate, W
 
     func settingsChanged() { settingsDirty = true; touch() }
 
+    func sendSettings() { settingsDirty = true; push() }
+
     // The page has just started, or started over after a crash or a reload.
     func begin() -> JObj {
         pageReady = true
@@ -287,11 +301,13 @@ final class ModernWindowController: AccountWindowController, NSWindowDelegate, W
         sendAccounts()
         for seat in seats { seat.sent = ""; sendState(seat) }
         touch()
-        if let p = pending { event(p.name, p.value); pending = nil }
+        for p in pending { event(p.name, p.value) }
+        pending = []
+        askAgain()
         startsAtLogin = SMAppService.mainApp.status == .enabled
         let now = settings
         sentSettings = ModernPage.json(now)
-        return ["settings": now, "dark": Self.dark]
+        return ["settings": now, "dark": Self.dark, "starting": app?.starting == true && seats.isEmpty]
     }
 
     // MARK: - the window
@@ -302,7 +318,7 @@ final class ModernWindowController: AccountWindowController, NSWindowDelegate, W
     func setShowing(_ now: Bool) {
         guard now != showing else { return }
         showing = now
-        if now { startsAtLogin = SMAppService.mainApp.status == .enabled; settingsDirty = true; push(); flush() }
+        if now { startsAtLogin = SMAppService.mainApp.status == .enabled; settingsDirty = true; push(); flush() } else { stopMic(); caught(nil) }
     }
 
     func windowDidChangeOcclusionState(_ notification: Notification) { look() }
@@ -332,11 +348,19 @@ final class ModernWindowController: AccountWindowController, NSWindowDelegate, W
     }
 
     func ask(_ name: String, _ value: JObj) {
-        if pageReady { event(name, value) } else { pending = (name, value) }
+        if pageReady { event(name, value); return }
+        pending.removeAll { $0.name == name }
+        pending.append((name, value))
+    }
+
+    // Someone's profile, in the panel on the right.
+    func showPerson(_ s: Session, _ id: String) {
+        show()
+        ask("person", ["key": s.tokenKey, "id": id])
     }
 
     // The menu bar's commands that only the page can do (ACTS in ui/app.js).
-    enum Act: String, CaseIterable { case jump, find, search, info, add, older, next, previous }
+    enum Act: String, CaseIterable { case jump, find, search, info, add, older, next, previous, voice, hotkey, arrange, presence, status, blocked, me }
 
     func act(_ a: Act) {
         show()
@@ -360,6 +384,9 @@ final class ModernWindowController: AccountWindowController, NSWindowDelegate, W
 
     func closeForGood() {
         closingForGood = true
+        if Self.current === self { Self.current = nil }
+        stopWindows()
+        for q in extras.questions { reply(q.id, false) }
         leaveChat()
         seats.removeAll()
         watchers.removeAll()
@@ -386,7 +413,7 @@ final class ModernWindowController: AccountWindowController, NSWindowDelegate, W
         openSeat = seat
         openChannel = c
         lastTyping = .distantPast
-        if c.guildId != nil { seat.session.subscribeMembers(c) }
+        if c.guildId != nil { ModernModel.rememberChannel(seat.session, c); seat.session.subscribeMembers(c) }
     }
 
     func leaveChat() {
@@ -486,6 +513,7 @@ final class ModernWindowController: AccountWindowController, NSWindowDelegate, W
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         Log.write("modern page: its process stopped; loading it again")
         pageReady = false
+        stopWindows()
         webView.load(URLRequest(url: ModernPage.start))
     }
 
@@ -495,6 +523,9 @@ final class ModernWindowController: AccountWindowController, NSWindowDelegate, W
 
     override func addFriend(_ sender: Any?) { act(.add) }
     override func showAlerts(_ sender: Any?) { showInbox(accountSession, "mentions") }
+    override func showMyProfile(_ sender: Any?) { act(.me) }
+    override func showBlocked(_ sender: Any?) { act(.blocked) }
+    override func setStatusMessage(_ sender: Any?) { act(.status) }
 
     @objc func focusSearch(_ sender: Any?) { act(.find) }
     @objc func searchMessages(_ sender: Any?) { act(.search) }
