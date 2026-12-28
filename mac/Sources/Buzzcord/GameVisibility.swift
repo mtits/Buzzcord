@@ -45,18 +45,11 @@ extension Session {
                 + "Turn the sharing setting on now?"
     }
 
-    func explainHiddenGame() {
-        let alert = NSAlert()
-        alert.messageText = "Friends can't see your game"
-        alert.informativeText = Session.hiddenGameText(discordSharesGames: discordSharesGames)
-        alert.addButton(withTitle: "Yes")
-        alert.addButton(withTitle: "No")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        Task {
-            do { try await shareGamesOnDiscord() } catch {
-                Log.write("show_current_game: \(error.localizedDescription)")
-                showError("Discord didn't accept the change. Turn it on in the Discord app or website instead: User Settings > Activity Privacy > \"Share your detected activities with others\".")
-            }
+    func explainHiddenGame() async {
+        guard await question("Friends can't see your game", Session.hiddenGameText(discordSharesGames: discordSharesGames), yes: "Turn it on", no: "Not now") else { return }
+        do { try await shareGamesOnDiscord() } catch {
+            Log.write("show_current_game: \(error.localizedDescription)")
+            showError("Discord didn't accept the change. Turn it on in the Discord app or website instead: User Settings > Activity Privacy > \"Share your detected activities with others\".")
         }
     }
 }

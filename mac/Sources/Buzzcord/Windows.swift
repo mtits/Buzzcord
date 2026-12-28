@@ -194,6 +194,14 @@ final class CaptchaWindowController: NSWindowController, NSWindowDelegate, WKScr
         stack.spacing = 8
         web.translatesAutoresizingMaskIntoConstraints = false
         w.contentView = stack
+        if Flat.on {   // the modern look, as the page has it
+            w.titlebarAppearsTransparent = true
+            w.backgroundColor = NSColor(Flat.back)
+            note.font = .systemFont(ofSize: ts(13))
+            note.textColor = NSColor(Flat.ink)
+            stack.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 16, right: 16)
+            stack.spacing = 12
+        }
         w.center()
         web.loadHTMLString(page(), baseURL: URL(string: "https://discord.com/buzzcord-captcha"))
     }
@@ -227,7 +235,7 @@ final class CaptchaWindowController: NSWindowController, NSWindowDelegate, WKScr
         }
         return """
         <!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-        <style>html,body{margin:0;height:100%;background:\(dark ? "#17141f" : "#fff");font:13px -apple-system,sans-serif;}
+        <style>html,body{margin:0;height:100%;background:\(dark ? (Flat.on ? "#1c1925" : "#17141f") : "#fff");font:13px -apple-system,sans-serif;}
         body{display:flex;align-items:center;justify-content:center;}</style>
         <script>
         function send(m){window.webkit.messageHandlers.buzz.postMessage(m);}

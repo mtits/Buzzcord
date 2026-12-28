@@ -5,12 +5,14 @@ import ServiceManagement
 // and fails if one is missing here.
 enum AppCall: String, CaseIterable {
     case ready, log, openUrl, set, `do`, pick, paste, drop, detach, close, unread, hangup, video, mute, deafen, volume
-    case current   // Mac only: the account on screen, which the menu bar works on
+    case audio, setAudio, micTest, hotkey, setHotkey, setOrder, presence, links, games, answer, signIn   // ModernWindows.swift
+    case current       // Mac only: the account on screen, which the menu bar works on
+    case catchHotkey   // Mac only: Windows' page catches the keys itself
 }
 
 enum AccountCall: String, CaseIterable {
-    case guild, find, readGuild, status, custom, shares, hiddenGame, mentions, alerts, clearAlerts, readUnread, pinServer, blocked, savedAll, signOut
-    case person, profile, dm, add, accept, remove, block, unblock
+    case guild, find, readGuild, status, custom, shares, hiddenGame, mentions, alerts, clearAlerts, readUnread, pinServer, savedAll, signOut, order
+    case person, about, picture, pictures, game, dm, add, accept, remove, block, unblock
     case watch     // Mac only: Tell Me When They Sign In
 }
 
@@ -38,9 +40,9 @@ enum ModernSetting: String, CaseIterable {
     }
 }
 
-// Buzzcord's own windows, shared with the classic layout.
+// What only the app can do.
 enum Doing: String, CaseIterable {
-    case classic, addAccount, unread, voice, arrange, hotkey, update, donate, about, presence, log, saveFolder, exit
+    case classic, unread, update, log, saveFolder, exit
 }
 
 // What the page sent along. Numbers and true/false arrive as they are in JSON.
@@ -98,6 +100,28 @@ extension ModernWindowController {
         case .mute: if let call { call.setMuted(!call.muted) }
         case .deafen: if let call { call.setDeafened(!call.deafened) }
         case .volume: if let id = args[0], let n = args[1].flatMap({ Int($0) }) { call?.setVolume(id, max(0, min(200, n))) }
+        case .audio: return audio()
+        case .setAudio: try setAudio(args[0] ?? "", args[1] ?? ""); return audio()
+        case .micTest: if args.yes(0) { try await startMic() } else { stopMic() }
+        case .hotkey: return hotkey()
+        case .setHotkey: return setHotkey(args.yes(0) ? GlobalShortcut.saved : nil)
+        case .catchHotkey: return await catchHotkey()
+        case .setOrder:
+            let order = args.list.indices.compactMap { args[$0] }.filter(GroupOrder.defaultOrder.contains)
+            GroupOrder.save(order.isEmpty ? GroupOrder.defaultOrder : order)
+            sendSettings()   // ahead of the answer: the page draws the new order when it gets that
+        case .presence: return app?.richPresenceText() ?? ""
+        case .links: return Self.links()
+        case .games:
+            await GameCatalog.shared.ensureLoaded()
+            return GameCatalog.shared.search(args[0] ?? "", max: 40).map { ["id": $0.id, "name": $0.name] as JObj }
+        case .answer: reply(args[0], args.yes(1))
+        case .signIn:
+            switch args[0] {
+            case "qr"?: DispatchQueue.main.async { self.startQr() }   // after this call: the first-run notice waits for you
+            case "token"?: try await signIn(args[1] ?? "")
+            default: stopQr()
+            }
         case .current: account = seats.first { $0.session.tokenKey == args[0] }?.account
         }
         return true
@@ -106,13 +130,17 @@ extension ModernWindowController {
     private func answer(_ fn: AccountCall, _ seat: Seat, _ args: Args) async throws -> Any {
         let s = seat.session, a = seat.account, id = args[1] ?? ""
         switch fn {
-        case .guild: seat.openGuild = args[1]; sendState(seat)
+        case .guild:   // answers with the channel to show: the last one opened there, or the first
+            seat.openGuild = args[1]
+            sendState(seat)
+            return s.guilds[id].flatMap { ModernModel.startChannel(s, $0) } ?? JNull
+        case .order: app?.orderAccounts(args.list.indices.dropFirst().compactMap { args[$0] })   // args[0] is the account on screen, not part of the order
         case .find: return ModernModel.findChannels(s, String(id.drop { $0 == "#" }), seat.previews)
         case .readGuild: for c in s.guilds[id]?.channels.values.filter(\.isText) ?? [] { s.markRead(c) }
         case .status: s.setStatus(id)
         case .custom: s.setCustomStatus(id)
         case .shares: s.sharesGames = args.yes(1)
-        case .hiddenGame: DispatchQueue.main.async { s.explainHiddenGame() }
+        case .hiddenGame: Task { await s.explainHiddenGame() }
         case .mentions:
             let page: [JObj]
             if let demo = AlertsWindowController.demoMentions {
@@ -129,13 +157,18 @@ extension ModernWindowController {
         case .readUnread:
             if let c = s.findChannel(id), c.lastMessageId != nil { s.markRead(c) } else { s.markRead(channelId: id, upTo: Snowflake.now()) }
         case .pinServer: Favorites.setServerPinned(s, id, args.yes(2))
-        case .blocked: BlockedWindowController.show(a)
         case .savedAll: AutoSaver.reveal(AutoSaver.accountFolder(s))
         case .signOut: DispatchQueue.main.async { a.app?.removeAccount(a) }
         case .person:
             let app = s.presence(id).mainActivity?.str("application_id")
             return person(s, id, icon: app == nil ? nil : await GameBoard.info(app ?? "").iconUrl)
-        case .profile: a.showProfile(id, guildId: args[2])
+        case .about: return await about(s, id, args[2])
+        case .picture:
+            let u = s.user(id)
+            guard let url = Picture.avatar(u) else { throw Problem("\(s.name(id)) hasn't set a profile picture.") }
+            PictureWindowController.show(url: url, title: s.name(id) + " - Profile Picture", fileName: Picture.fileName(u, "profile picture", url: url))
+        case .pictures: AutoSaver.reveal(SavedPictures.folder(s, s.user(id)))
+        case .game: return await GameBoard.update(s, type: id, appId: args[2] ?? "", add: args.yes(3)) ?? JNull   // on or off one of my own game lists
         case .dm: return ModernModel.chat(s, try await s.openDm(id), seat.previews)
         case .add: try await s.sendFriendRequest(id)
         case .accept: try await s.addOrAcceptFriend(id, location: "Friends")
@@ -231,15 +264,8 @@ extension ModernWindowController {
         guard let app else { return }
         switch what {
         case .classic: app.setLayout(modern: false)
-        case .addAccount: app.showLogin()
         case .unread: showInbox(nil, "unread")
-        case .voice: VoiceSettingsWindowController.show()
-        case .arrange: GroupOrderWindowController.show()
-        case .hotkey: ShortcutWindowController.show()
         case .update: UpdateController.shared.check(manual: true)
-        case .donate: DonateWindowController.show()
-        case .about: app.about(nil)
-        case .presence: app.richPresenceStatus(nil)
         case .log: app.openLogFolder(nil)
         case .saveFolder: app.changeSaveFolder(nil)
         case .exit: NSApp.terminate(nil)
@@ -254,10 +280,33 @@ extension ModernWindowController {
         o["relation"] = s.relationships[id] ?? 0
         o["me"] = id == s.me?.id
         o["activity"] = ModernModel.activity(s, id, icon: icon) ?? JNull
+        o["app"] = s.presence(id).mainActivity?.str("application_id") ?? JNull
         let f = DateFormatter()
         f.dateFormat = "MMMM d, yyyy"
         o["since"] = f.string(from: Snowflake.time(id))
         return o
+    }
+
+    // The rest of a profile. Discord may refuse it; the panel then says why under what it already shows.
+    private func about(_ s: Session, _ id: String, _ guildId: String?) async -> JObj {
+        do {
+            let demo = ProfileWindowController.demoProfiles[id]
+            let p: JObj
+            if let demo { p = demo } else {
+                let path = "/users/\(id)/profile?with_mutual_guilds=true&with_mutual_friends=true" + (guildId.map { "&guild_id=" + $0 } ?? "")
+                guard let got = try await s.api.get(path) as? JObj else { return ["problem": "Discord sent an empty profile."] }
+                p = got
+            }
+            if let u = p.obj("user"), u.str("id") == id { s.rememberUser(u) }
+            if SavedPictures.enabled && demo == nil && Api.stub == nil {
+                Task { _ = await SavedPictures.save(s, s.user(id), profile: p, guildId: guildId) }   // logs its own failures
+            }
+            await GameBoard.fetchAll(GameBoard.uniqueIds(p.arr("widgets")))
+            return ModernModel.about(s, p, id, guildId)
+        } catch {
+            Log.write("modern about: \(error.localizedDescription)")
+            return ["problem": (error as? ApiError)?.status == 403 ? "Discord only shares full profiles of friends and people in your servers." : error.localizedDescription]
+        }
     }
 
     // Every unread chat on every account, with its newest messages.

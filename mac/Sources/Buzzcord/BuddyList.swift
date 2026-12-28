@@ -288,6 +288,8 @@ enum BuddyRows {
             }
         }
 
+        // Someone waiting for an answer comes before everything else.
+        if !incoming.isEmpty { sections.removeValue(forKey: "Requests")?() }
         for key in GroupOrder.current { sections[key]?() }
         return rows
     }
@@ -494,14 +496,14 @@ extension BuddyHeader {
     // Click for why friends can't see it; the usual menu is on right-click.
     private var hiddenGame: some View {
         ForEach(Playing.items) { g in
-            Button { session.explainHiddenGame() } label: {
+            Button { Task { await session.explainHiddenGame() } } label: {
                 Text("Playing \(g.name) (friends can't see it)").underline().foregroundStyle(Theme.hiddenGame).lineLimit(1)
             }
             .buttonStyle(.plain)
             .font(.system(size: ts(11)))
             .help("Friends can't see \(g.name). Click to find out why.")
             .contextMenu {
-                Button("Why Can't Friends See It?") { session.explainHiddenGame() }
+                Button("Why Can't Friends See It?") { Task { await session.explainHiddenGame() } }
                 gameMenu(g)
             }
         }

@@ -6,6 +6,7 @@ import ServiceManagement
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     var accounts: [AccountController] = []
     var login: LoginWindowController?
+    private(set) var starting = false   // the saved accounts are still being read
     private(set) var modern: ModernWindowController?   // the modern layout's window, while it's the one in use
     private var themeWatch: NSKeyValueObservation?
     private lazy var menuBar = MenuBarIcon(app: self)
@@ -62,11 +63,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         UpdateController.shared.afterLaunch()
         if Updater.testMode != nil { Log.write("update-test: started \(Updater.current) at \(Bundle.main.bundlePath)"); UpdateController.shared.check(manual: false); return }
         UpdateController.shared.start()
+        starting = true
         if ModernWindowController.chosen && ModernWindowController.available { startModern() }
         Task {
             await ClientInfo.loadBuildNumber()
             let tokens = Accounts.load()
-            if tokens.isEmpty { showLogin() }
+            starting = false
+            if tokens.isEmpty { noAccounts() }
             for t in tokens { addAccount(t, save: false) }
             Playing.apply()
         }
@@ -75,8 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if accounts.isEmpty { showLogin() }
-        if let modern { if !accounts.isEmpty { modern.show() } } else { for a in accounts { a.buddy.showWindow(nil) } }
+        if let modern { modern.show() } else if accounts.isEmpty { showLogin() } else { for a in accounts { a.buddy.showWindow(nil) } }
         return true
     }
 
@@ -105,7 +107,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         accounts.removeAll { $0 === a }
         Accounts.save(accounts.map { $0.session.token })
         updateBadge()
-        if accounts.isEmpty { modern?.window?.performClose(nil); showLogin() }
+        if accounts.isEmpty { noAccounts() }
+    }
+
+    // Signed out of the last one, or never signed in. The modern window says so itself, with a way to sign in.
+    private func noAccounts() {
+        if let modern { modern.sendAccounts(); modern.show() } else { showLogin() }
+    }
+
+    // As dragged in the modern layout, by account key. One it doesn't name goes last.
+    func orderAccounts(_ keys: [String]) {
+        let old = accounts
+        func place(_ i: Int) -> Int { keys.firstIndex(of: old[i].session.tokenKey) ?? keys.count + i }
+        accounts = old.indices.sorted { place($0) < place($1) }.map { old[$0] }
+        Accounts.save(accounts.map { $0.session.token })
+        modern?.sortSeats()
     }
 
     // MARK: - layout
@@ -152,6 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func showLogin() {
+        if let modern { modern.show(); modern.ask("addaccount", [:]); return }
         if login == nil && !Notice.accept() {
             // Quit on the first-run notice: nothing to stay open for without an account.
             if accounts.isEmpty { NSApp.terminate(nil) }
@@ -177,8 +194,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // Every account's buddy list (or the modern window), in front, even if minimized or on another Space.
     func showAllBuddyLists() {
-        if accounts.isEmpty { showLogin(); return }
         if let modern { modern.show(); return }
+        if accounts.isEmpty { showLogin(); return }
         for a in accounts { AppDelegate.bringForward(a.buddy.window) }
     }
 
@@ -361,7 +378,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     static let siteUrl = "https://app.marcturtal.com/buzzcord/"
     static let sourceUrl = "https://github.com/mtits/Buzzcord"
 
-    @objc func donate(_ sender: Any?) { DonateWindowController.show() }
+    @objc func donate(_ sender: Any?) {
+        if let modern { modern.show(); modern.ask("donate", [:]) } else { DonateWindowController.show() }
+    }
 
     @objc func checkForUpdates(_ sender: Any?) { UpdateController.shared.check(manual: true) }
 
@@ -371,7 +390,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // buzzcord://donate, from the About box's link (the standard About panel can only open URLs).
     func application(_ application: NSApplication, open urls: [URL]) {
-        for u in urls where u.scheme == "buzzcord" && u.host == "donate" { DonateWindowController.show() }
+        for u in urls where u.scheme == "buzzcord" && u.host == "donate" { donate(nil) }
     }
 
     @objc func about(_ sender: Any?) {
@@ -437,8 +456,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard sender.tag != TextSize.saved else { return }
         Prefs.set("TextSize", sender.tag)
         guard sender.tag != TextSize.percent else { return }   // back to what's on screen now
-        if confirm("The new text size applies when Buzzcord restarts. Restart it now? Open chats close; a message you were typing is kept as a draft.", ok: "Restart Now") {
-            Relaunch.now()
+        Task {
+            if await question("Restart Buzzcord?", "The new text size applies when Buzzcord restarts. Open chats close; a message you were typing is kept as a draft.", yes: "Restart now", no: "Later") { Relaunch.now() }
         }
     }
 
@@ -446,7 +465,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if ThemeChoice.choices.indices.contains(sender.tag) { ThemeChoice.set(ThemeChoice.choices[sender.tag].key) }
     }
 
-    @objc func arrangeGroups(_ sender: Any?) { GroupOrderWindowController.show() }
+    @objc func arrangeGroups(_ sender: Any?) { if let modern { modern.act(.arrange) } else { GroupOrderWindowController.show() } }
 
     @objc func showUnread(_ sender: Any?) { if let modern { modern.showInbox(nil, "unread") } else { UnreadWindowController.show(self) } }
 
@@ -465,7 +484,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         menuBar.apply()
     }
 
-    @objc func changeShortcut(_ sender: Any?) { ShortcutWindowController.show() }
+    @objc func changeShortcut(_ sender: Any?) { if let modern { modern.act(.hotkey) } else { ShortcutWindowController.show() } }
 
     @objc func toggleMenuBarOnly(_ sender: Any?) {
         let on = !MenuBarIcon.menuBarOnly
@@ -492,6 +511,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     @objc func richPresenceStatus(_ sender: Any?) {
+        if let modern { modern.act(.presence) } else { showError(richPresenceText(), title: "Rich presence") }
+    }
+
+    func richPresenceText() -> String {
         var lines: [String] = []
         if !GameDetector.enabled {
             lines.append("Off. Turn on Options > Show What I'm Playing to share games.")
@@ -508,7 +531,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             if !off.isEmpty { lines.append("Not shared on: " + off.joined(separator: ", ") + ".") }
             if !GameDetector.hidden.isEmpty { lines.append("Never shared: " + GameDetector.hidden.joined(separator: ", ") + ".") }
         }
-        showError(lines.joined(separator: "\n\n"), title: "Rich presence")
+        return lines.joined(separator: "\n\n")
     }
 
     @objc func toggleSounds(_ sender: Any?) { Prefs.set("Sounds", !Prefs.bool("Sounds", true)) }
@@ -520,7 +543,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
     @objc func toggleSignIns(_ sender: Any?) { Prefs.set("SignInAlerts", !Prefs.bool("SignInAlerts", true)) }
 
-    @objc func voiceSettings(_ sender: Any?) { VoiceSettingsWindowController.show() }
+    @objc func voiceSettings(_ sender: Any?) { if let modern { modern.act(.voice) } else { VoiceSettingsWindowController.show() } }
     @objc func leaveCall(_ sender: Any?) { VoiceManager.shared.leave() }
 
     @objc func toggleSaveDms(_ sender: Any?) { Prefs.set("AutoSaveDMs", !AutoSaver.saveDms) }
@@ -767,6 +790,7 @@ final class AccountController {
     var openChats: [ChatWindowController] { Array(chats.values) }
 
     func showProfile(_ userId: String, guildId: String?) {
+        if let m = app?.modern { m.showPerson(session, userId); return }
         ProfileWindowController.open(account: self, userId: userId, guildId: guildId)
     }
 
@@ -904,8 +928,12 @@ class AccountWindowController: NSWindowController, NSMenuItemValidation {
     }
 
     @objc func signOut(_ sender: Any?) {
-        guard let a = account, confirm("Sign out of \(a.session.me?.displayName ?? "this account")? Buzzcord forgets its sign-in.", ok: "Sign Out") else { return }
-        a.app?.removeAccount(a)
+        guard let a = account else { return }
+        Task {
+            guard await question("Sign out of \(a.session.me?.displayName ?? "this account")?", "Buzzcord forgets its sign-in on this Mac. Saved files stay.", yes: "Sign out", no: "Cancel"),
+                  a.app?.accounts.contains(where: { $0 === a }) == true else { return }
+            a.app?.removeAccount(a)
+        }
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {

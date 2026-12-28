@@ -147,6 +147,100 @@ enum ModernModel {
         }
     }
 
+    // MARK: - where a server opens
+
+    private static func lastKey(_ s: Session) -> String { "Modern.Channels." + s.tokenKey }
+
+    // "server:channel" for each server, newest last.
+    private static func lastChannels(_ s: Session) -> [String] { (Prefs.string(lastKey(s)) ?? "").split(separator: " ").map(String.init) }
+
+    static func rememberChannel(_ s: Session, _ c: Channel) {
+        guard c.isText, let g = c.guildId else { return }
+        let list = lastChannels(s), now = g + ":" + c.id
+        if list.contains(now) { return }
+        Prefs.set(lastKey(s), (list.filter { !$0.hasPrefix(g + ":") } + [now]).joined(separator: " "))
+    }
+
+    // The last channel you opened there, or else the first one you can read, as Discord does.
+    static func startChannel(_ s: Session, _ g: Guild) -> String? {
+        guard let me = s.me else { return nil }
+        let text = visibleChannels(g, me.id).filter(\.isText), last = lastChannels(s)
+        return (text.first { last.contains(g.id + ":" + $0.id) } ?? text.first)?.id
+    }
+
+    // MARK: - a full profile
+
+    static func about(_ s: Session, _ p: JObj, _ id: String, _ guildId: String?) -> JObj {
+        let u = p.obj("user") ?? [:], up = p.obj("user_profile") ?? [:], member = p.obj("guild_member")
+        let banner = u.str("banner") ?? up.str("banner")
+        let bio = up.str("bio") ?? u.str("bio") ?? ""
+        let color = (u["accent_color"] as? NSNumber ?? up["accent_color"] as? NSNumber)?.intValue
+        var o = obj(["banner": banner.map { "https://cdn.discordapp.com/banners/\(id)/\($0).\(Picture.ext($0))?size=600" }, "color": color,
+                     "pronouns": up.str("pronouns"), "bio": bio.isEmpty ? nil : MessageHtml.content(s, bio, modern: true), "nick": member?.str("nick")])
+        if let g = guildId.flatMap({ s.guilds[$0] }), let since = member?.str("joined_at").flatMap(joinedDate) { o["joined"] = ["server": g.name, "since": since] }
+
+        let mine = id == s.me?.id
+        o["mine"] = mine
+        o["boards"] = GameBoard.kinds.compactMap { kind -> JObj? in
+            let games = GameBoard.entries(p.arr("widgets"), kind.type).compactMap { e -> JObj? in
+                guard let gid = e.str("game_id") else { return nil }
+                let game = GameBoard.cached(gid)
+                return obj(["id": gid, "name": game?.title ?? "Game " + gid, "pic": game?.iconUrl, "tags": e.strs("tags").map(GameBoard.tagText), "comment": e.str("comment")])
+            }
+            return games.isEmpty && !mine ? nil : obj(["type": kind.type, "title": kind.title, "games": games])
+        }
+        o["servers"] = p.objs("mutual_guilds").compactMap { m -> JObj? in
+            guard let g = s.guilds[m.str("id") ?? ""] else { return nil }
+            return obj(["id": g.id, "name": g.name, "icon": g.iconUrl(64), "nick": m.str("nick")])
+        }
+        o["friends"] = p.objs("mutual_friends").compactMap { f -> JObj? in
+            guard let fid = f.str("id") else { return nil }
+            let v = User.from(f)
+            return obj(["id": fid, "name": v.displayName, "pic": v.avatarUrl(64)])
+        }
+        o["links"] = p.objs("connected_accounts").map { c in
+            obj(["type": linkTitle(c.str("type")), "name": c.str("name"), "url": linkUrl(c.str("type"), c.str("name"), c.str("id")), "verified": c.bool("verified")])
+        }
+        return o
+    }
+
+    // "2024-03-05T10:20:30.123000+00:00" as "March 5, 2024".
+    private static func joinedDate(_ text: String) -> String? {
+        let f = ISO8601DateFormatter()
+        var d = f.date(from: text)
+        if d == nil { f.formatOptions.insert(.withFractionalSeconds); d = f.date(from: text) }
+        guard let d else { return nil }
+        let out = DateFormatter()
+        out.dateFormat = "MMMM d, yyyy"
+        return out.string(from: d)
+    }
+
+    static func linkTitle(_ type: String?) -> String {
+        guard let type, !type.isEmpty else { return "?" }
+        let names = ["youtube": "YouTube", "tiktok": "TikTok", "twitter": "X", "github": "GitHub", "playstation": "PlayStation", "xbox": "Xbox", "battlenet": "Battle.net",
+                     "riotgames": "Riot Games", "leagueoflegends": "League of Legends"]
+        return names[type] ?? type.prefix(1).uppercased() + type.dropFirst()
+    }
+
+    // Where a connected account lives, for the sites whose addresses can be told from the name.
+    static func linkUrl(_ type: String?, _ name: String?, _ id: String?) -> String? {
+        guard let type, let name else { return nil }
+        let safe = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        func e(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: safe) ?? "" }
+        switch type {
+        case "steam": return id.map { "https://steamcommunity.com/profiles/" + e($0) }
+        case "twitch": return "https://twitch.tv/" + e(name)
+        case "youtube": return id.map { "https://youtube.com/channel/" + e($0) }
+        case "github": return "https://github.com/" + e(name)
+        case "twitter": return "https://x.com/" + e(name)
+        case "reddit": return "https://reddit.com/u/" + e(name)
+        case "tiktok": return "https://tiktok.com/@" + e(name)
+        case "instagram": return "https://instagram.com/" + e(name)
+        case "spotify": return id.map { "https://open.spotify.com/user/" + e($0) }
+        default: return nil
+        }
+    }
+
     // MARK: - unread, mentions and notifications
 
     static func unreadRow(_ s: Session, _ channelId: String, _ count: Int, _ d: UnreadDetail?) -> JObj {

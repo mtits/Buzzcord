@@ -389,9 +389,12 @@ final class Session: ObservableObject {
         try await api.send("POST", "/users/@me/relationships", ["username": name, "discriminator": JNull], location: "Add Friend")
     }
 
-    // Accepts their request if they sent one, otherwise sends one to them.
+    // Accepts their request if they sent one, otherwise sends one to them. Discord refuses to accept
+    // someone it thinks you don't know ("You must confirm the friend request to add this user")
+    // unless it's told you mean it; its own app asks first, here clicking Accept is the answer.
     func addOrAcceptFriend(_ userId: String, location: String) async throws {
-        try await api.send("PUT", "/users/@me/relationships/\(userId)", JObj(), location: location)
+        try await api.send("PUT", "/users/@me/relationships/\(userId)",
+                           relationships[userId] == 3 ? ["confirm_stranger_request": true] : JObj(), location: location)
     }
 
     // Ignores a request, cancels one you sent, or unfriends.
@@ -856,7 +859,7 @@ final class Session: ObservableObject {
         api.fire("POST", "/channels/\(channelId)/call/stop-ringing", ["recipients": [me.id]])
     }
 
-    private func rememberUser(_ u: JObj) {
+    func rememberUser(_ u: JObj) {
         guard let id = u.str("id") else { return }
         if let existing = users[id] { existing.update(u) } else { users[id] = User.from(u) }
     }

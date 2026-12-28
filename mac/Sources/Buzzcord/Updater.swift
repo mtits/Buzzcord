@@ -374,13 +374,13 @@ final class UpdateController {
             do {
                 if Updater.staged != nil { ready(manual: manual, release: nil); return }
                 guard let r = try await Updater.check() else {
-                    if manual { info("You have the latest Buzzcord (\(Updater.current)).") }
+                    if manual { showError("You have the latest Buzzcord (\(Updater.current)).", title: "Up to date") }
                     return
                 }
                 if let why = Updater.cannotInstall() {
                     // Can't replace itself here: say so, once per release unless asked.
                     if manual {
-                        if confirm("Buzzcord \(r.version) is out.\n\n\(why)", ok: "Open Download Page") { openExternal(r.pageUrl) }
+                        if await question("Buzzcord \(r.version) is out", why, yes: "Open download page", no: "Not now") { openExternal(r.pageUrl) }
                     } else if Prefs.string("UpdateNoticed") != r.tag {
                         Prefs.set("UpdateNoticed", r.tag)
                         noticedPage = r.pageUrl
@@ -408,12 +408,10 @@ final class UpdateController {
         let v = Updater.stagedVersion
         if manual {
             let notes = release.map(Updater.summary) ?? ""
-            let a = NSAlert()
-            a.messageText = "Buzzcord \(v) is ready to install."
-            a.informativeText = (notes.isEmpty ? "" : notes + "\n\n") + "Restart now to update? Otherwise it installs the next time Buzzcord starts."
-            a.addButton(withTitle: "Restart to Update")
-            a.addButton(withTitle: "Later")
-            if a.runModal() == .alertFirstButtonReturn { install() }
+            Task {
+                if await question("Buzzcord \(v) is ready to install", (notes.isEmpty ? "" : notes + "\n\n") + "Restart now to update? Otherwise it installs the next time Buzzcord starts.",
+                                  yes: "Restart to update", no: "Later") { install() }
+            }
             return
         }
         Notifier.shared.alert(account: Self.notifyKey, channel: "install", title: "Buzzcord \(v) is ready",
@@ -439,11 +437,5 @@ final class UpdateController {
         case "install": if Updater.staged != nil { install() }
         default: openExternal(noticedPage ?? Updater.releasesUrl)   // "page"
         }
-    }
-
-    private func info(_ text: String) {
-        let a = NSAlert()
-        a.messageText = text
-        a.runModal()
     }
 }

@@ -102,6 +102,7 @@ function throttled(f, ms = 60) {
 // ---- State ----
 
 // accounts: key -> the last snapshot of that account (ModernModel.Account). open: the chat view.
+// starting: the Mac app is still reading who's signed in, so no accounts doesn't mean none.
 const S = { accounts: new Map(), order: [], cur: null, settings: {}, call: null };
 const acc = () => S.accounts.get(S.cur);
 const person = (a, id) => a && a.people && a.people[id] || { name: 'Someone', status: 'offline' };

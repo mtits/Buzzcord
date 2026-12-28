@@ -148,31 +148,40 @@ final class IncomingCallWindowController: NSWindowController, NSWindowDelegate {
         w.delegate = self
         let s = account.session
         let caller = channel.isDm ? channel.recipientIds.first : nil
-        w.contentView = NSHostingView(rootView: VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                RemoteImage(url: s.user(caller ?? channel.recipientIds.first).avatarUrl(128), corner: 24).frame(width: 48, height: 48)
-                VStack(alignment: .leading) {
-                    Text(s.title(channel)).font(.system(size: ts(14), weight: .bold)).lineLimit(1)
-                    Text(channel.isGroup ? "Group call" : "is calling you...").font(.system(size: ts(12))).foregroundStyle(Theme.sub)
+        let ignore = { [weak self] in s.stopRinging(channel.id); self?.close() }
+        let answer = { [weak self] in VoiceManager.shared.join(account, channel); self?.close() }
+        if account.app?.modern != nil {
+            w.titleVisibility = .hidden
+            w.titlebarAppearsTransparent = true
+            w.styleMask.insert(.fullSizeContentView)
+            for b in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { w.standardWindowButton(b)?.isHidden = true }
+            w.isMovableByWindowBackground = true
+            w.backgroundColor = NSColor(Flat.back)
+            let v = NSHostingView(rootView: FlatRing(title: s.title(channel), group: channel.isGroup, picture: s.user(caller ?? channel.recipientIds.first).avatarUrl(128), answer: answer, ignore: ignore))
+            if #available(macOS 13.3, *) { v.safeAreaRegions = [] }   // no room kept for the hidden title bar
+            w.contentView = v
+            w.setContentSize(v.fittingSize)
+        } else {
+            w.contentView = NSHostingView(rootView: VStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    RemoteImage(url: s.user(caller ?? channel.recipientIds.first).avatarUrl(128), corner: 24).frame(width: 48, height: 48)
+                    VStack(alignment: .leading) {
+                        Text(s.title(channel)).font(.system(size: ts(14), weight: .bold)).lineLimit(1)
+                        Text(channel.isGroup ? "Group call" : "is calling you...").font(.system(size: ts(12))).foregroundStyle(Theme.sub)
+                    }
+                    Spacer()
                 }
-                Spacer()
+                HStack {
+                    Button(action: ignore) { Label("Ignore", systemImage: "xmark").frame(maxWidth: .infinity) }
+                    Button(action: answer) { Label("Answer", systemImage: "phone.fill").frame(maxWidth: .infinity) }
+                    .tint(.green).keyboardShortcut(.defaultAction)
+                }
+                .controlSize(.large)
             }
-            HStack {
-                Button { [weak self] in
-                    s.stopRinging(channel.id)
-                    self?.close()
-                } label: { Label("Ignore", systemImage: "xmark").frame(maxWidth: .infinity) }
-                Button { [weak self] in
-                    VoiceManager.shared.join(account, channel)
-                    self?.close()
-                } label: { Label("Answer", systemImage: "phone.fill").frame(maxWidth: .infinity) }
-                .tint(.green).keyboardShortcut(.defaultAction)
-            }
-            .controlSize(.large)
+            .padding(14)
+            .frame(width: 300)
+            .background(Theme.header))
         }
-        .padding(14)
-        .frame(width: 300)
-        .background(Theme.header))
         if let vf = NSScreen.main?.visibleFrame { w.setFrameTopLeftPoint(NSPoint(x: vf.maxX - 320, y: vf.maxY - 20)) }
         if Prefs.bool("Sounds", true), account.session.status != "dnd" {
             ring = NSSound(named: "Submarine")
@@ -188,6 +197,33 @@ final class IncomingCallWindowController: NSWindowController, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         ring?.stop()
         IncomingCallWindowController.open.removeValue(forKey: key)
+    }
+}
+
+// A ringing call in the modern layout.
+struct FlatRing: View {
+    let title: String, group: Bool, picture: String?
+    let answer: () -> Void, ignore: () -> Void
+
+    var body: some View {
+        VStack(spacing: 18) {
+            HStack(spacing: 14) {
+                RemoteImage(url: picture).frame(width: 60, height: 60).clipShape(Circle())
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.system(size: ts(17), weight: .semibold)).foregroundStyle(Flat.ink).lineLimit(1)
+                    Text(group ? "Your group is calling…" : "is calling you…").font(.system(size: ts(13))).foregroundStyle(Flat.dim)
+                }
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 8) {
+                Button("Answer", action: answer).buttonStyle(FlatButton(fill: Flat.green)).keyboardShortcut(.defaultAction)
+                Button("Ignore", action: ignore).buttonStyle(FlatButton(fill: Flat.red))
+            }
+        }
+        .padding(16)
+        .frame(width: 320)
+        .background(Flat.back)
+        .ignoresSafeArea()
     }
 }
 
