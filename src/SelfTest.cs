@@ -23,6 +23,11 @@ namespace Buzzcord
         public static int Run(string reportPath, string[] args)
         {
             report = new StringBuilder();
+            // --only "Voice:,Video:" or --skip: checks by the start of their name, to run parts side by side
+            // (each needs its own TMP, since the test data goes there).
+            only = Names(args, "--only");
+            skip = Names(args, "--skip");
+            if (PresenceManager.Instance == null) PresenceManager.Instance = new PresenceManager();   // whichever part runs
             failures = 0;
             bool live = Array.IndexOf(args, "--live") >= 0;
             int ui = Array.IndexOf(args, "--ui");
@@ -47,6 +52,8 @@ namespace Buzzcord
             Check("Reaction updates", ReactionTest);
             Check("Message archive", ArchiveTest);
             Check("Unfriend detection", UnfriendTest);
+            Check("Unfriend log: live, while closed, permanent", UnfriendLogTest);
+            Check("Hidden accounts: silent, uncounted, back on reveal", HiddenAccountTest);
             Check("Group order", GroupOrderTest);
             Check("Accepting a friend request, captcha included", AcceptFriendTest);
             Check("The channel a server opens on", StartChannelTest);
@@ -133,8 +140,17 @@ namespace Buzzcord
             return failures == 0 ? 0 : 1;
         }
 
+        static string[] only, skip;
+
+        static string[] Names(string[] args, string option)
+        {
+            int i = Array.IndexOf(args, option);
+            return i >= 0 && i + 1 < args.Length ? args[i + 1].Split(',') : new string[0];
+        }
+
         static void Check(string name, Func<string> test)
         {
+            if (only.Length > 0 && !only.Any(name.StartsWith) || skip.Any(name.StartsWith)) return;
             try
             {
                 string detail = test();
@@ -1177,6 +1193,96 @@ namespace Buzzcord
             return null;
         }
 
+        static string UnfriendLogTest()
+        {
+            var s = FakeSession("dW5mcmllbmQ.fake.token");
+            string key = s.TokenKey, log = Path.Combine(Settings.Folder, "unfriends-" + key + ".jsonl"), friends = Path.Combine(Settings.Folder, "friends-" + key + ".json");
+            File.Delete(log);
+            File.Delete(friends);
+            Notifier.Clear(s);
+            Notifier.Quietly(s, AlertKind.Unfriended, "Old Pal (oldpal) is no longer your friend", "", null, "300");
+            Assert(UnfriendLog.Compare(s).Count == 0 && File.Exists(friends), "the first look only saves the list");
+            Func<List<UnfriendLog.Entry>> mine = () => UnfriendLog.All().FindAll(e => e.AccountKey == key);
+            Assert(mine().Count == 1 && mine()[0].Id == "300" && mine()[0].Name == "Old Pal" && mine()[0].User == "oldpal", "alerts from before the log are brought in");
+            Notifier.Clear(s);
+            Assert(mine().Count == 1, "clearing the notifications leaves the log alone");
+            // While Buzzcord was closed: 201 left, 202 was blocked by you, 203 was removed by you as the connection dropped.
+            s.Relationships.Remove("201");
+            s.Relationships["202"] = 2;
+            s.RemoveRelationship("203", "Friends").ContinueWith(t => { var ignored = t.Exception; });
+            s.Relationships.Remove("203");
+            var gone = UnfriendLog.Compare(s);
+            Assert(gone.Count == 1 && gone[0].Id == "201" && gone[0].Name == "Ben" && gone[0].After != null, "only 201: " + string.Join(",", gone.ConvertAll(e => e.Id)));
+            Assert(UnfriendLog.When(gone[0]).StartsWith("Between "), "says it isn't an exact time");
+            Assert(UnfriendLog.Compare(s).Count == 0, "told once");
+            // Friends again, and out again: counted.
+            s.Inject("RELATIONSHIP_ADD", Json.O("id", "201", "type", 1L));
+            s.Unfriended += id => UnfriendLog.Add(s, id);
+            s.Inject("RELATIONSHIP_REMOVE", Json.O("id", "201", "type", 1L));
+            File.AppendAllText(log, "{\"time\":\"20");   // a line cut short
+            var top = mine()[0];
+            Assert(mine().Count == 3 && top.Id == "201" && top.Count == 2 && top.After == null && (DateTime.Now - top.Time).TotalMinutes < 1, "the second time, with its time");
+            UnfriendLog.Add(s, "204");
+            Assert(mine().Count == 4, "an entry after the cut line is whole");
+            HiddenAccounts.Set(s, true);
+            Assert(mine().Count == 0, "a hidden account's log is hidden");
+            HiddenAccounts.Set(s, false);
+            Assert(mine().Count == 4, "and back");
+            return null;
+        }
+
+        static string HiddenAccountTest()
+        {
+            var before = SynchronizationContext.Current;
+            if (PresenceManager.Instance == null) PresenceManager.Instance = new PresenceManager();
+            bool auto = WindowsFormsSynchronizationContext.AutoInstall;
+            WindowsFormsSynchronizationContext.AutoInstall = false;
+            var app = new AppContext(false, true);
+            var s = FakeSession("aGlkZGVu.fake.token");
+            var s2 = FakeSession("dmlzaWJsZQ.fake.token");
+            HiddenAccounts.Set(s, false);
+            var w = new BuddyListForm(s, app);
+            var w2 = new BuddyListForm(s2, app);
+            try
+            {
+                app.Windows.Add(w);
+                app.Windows.Add(w2);
+                Notifier.Clear(s);
+                w.Show();
+                w.OpenChatById("500");
+                Assert(Application.OpenForms.OfType<ChatForm>().Any(), "a chat to close");
+                app.HideAccount(w);
+                Assert(!w.Visible && !Application.OpenForms.OfType<ChatForm>().Any(), "its windows are gone");
+                Assert(app.Shown.Count == 1 && app.Shown[0] == w2 && app.Windows.Count == 2, "out of every list, still signed in");
+                Favorites.SetPinned(s, "500", true);
+                Favorites.SetFollowed(s, "911", true);
+                int forms = Application.OpenForms.Count;
+                s.Inject("MESSAGE_CREATE", Json.O("id", "1400000000000000001", "channel_id", "500", "content", "psst", "author", Json.O("id", "200", "username", "alyssa")));
+                s.Inject("MESSAGE_CREATE", Json.O("id", "1400000000000000002", "channel_id", "911", "guild_id", "900", "content", "followed", "author", Json.O("id", "201", "username", "ben")));
+                s.Inject("CALL_CREATE", Json.O("channel_id", "500", "message_id", "1", "ringing", new List<object> { "100" }));
+                s.Inject("CALL_DELETE", Json.O("channel_id", "500"));
+                s.Inject("RELATIONSHIP_ADD", Json.O("id", "207", "type", 3L, "user", Json.O("id", "207", "username", "zed")));
+                s.Inject("RELATIONSHIP_REMOVE", Json.O("id", "201", "type", 1L));
+                Assert(Application.OpenForms.Count == forms && !w.Visible, "a favorite's message, a followed channel, a call, a request and an unfriend open nothing");
+                var kinds = Notifier.History(s).ConvertAll(a => a.Kind.ToString());
+                Assert(string.Join(",", kinds) == "Unfriended,FriendRequest,Call,Followed,Message", "all wait in the history: " + string.Join(",", kinds));
+                Assert(HiddenAccounts.Is(s) && Settings.Get("Hidden." + s.TokenKey, "").Length > 0, "kept for the next start");
+                Assert(app.RevealAccounts() == 1 && app.RevealAccounts() == 0, "revealed once");
+                Assert(w.Visible && app.Shown.Count == 2 && w.UnreadCount() > 0, "back, with its unread messages");
+                return null;
+            }
+            finally
+            {
+                HiddenAccounts.Set(s, false);
+                Favorites.SetPinned(s, "500", false);
+                Favorites.SetFollowed(s, "911", false);
+                foreach (var x in new[] { w, w2 }) { app.Windows.Remove(x); x.Exiting = true; x.Close(); }
+                app.Dispose();
+                WindowsFormsSynchronizationContext.AutoInstall = auto;
+                SynchronizationContext.SetSynchronizationContext(before);
+            }
+        }
+
         // Discord, as far as a test needs it: remembers what it was asked and answers from the test.
         class PretendApi : System.Net.Http.HttpMessageHandler
         {
@@ -1634,6 +1740,29 @@ namespace Buzzcord
             run(drag + "(0, 1)");
             for (int i = 0; i < 50 && app.Windows.IndexOf(second) != 0; i++) Pump(50);
             Assert(app.Windows.IndexOf(second) == 0, "the one on screen can go below another");
+            // Hide it from its right-click menu, and reveal it from the one on the +.
+            run("switchTo('" + k2 + "'); $('#rail [data-key=\"" + k2 + "\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 60 }))");
+            run("[...document.querySelectorAll('.menu .mi')].find(b => b.textContent.startsWith('Hide this account')).click()");
+            PageWait(w, "$('.row-end .primary') && $('.row-end .primary').textContent === 'Hide'", "it asks first");
+            run("$('.row-end .primary').click()");
+            PageWait(w, "!document.querySelector('[data-key=\"" + k2 + "\"]') && !S.accounts.has('" + k2 + "') && S.cur === '" + k1 + "' && !CV", "the hidden account leaves the page");
+            Assert(HiddenAccounts.Is(s2) && !second.Visible, "hidden");
+            w.OpenChat(s, "500");
+            run("host('" + "unread').then(r => window.T9 = r.every(u => u.key !== '" + k2 + "'))");
+            PageWait(w, "window.T9 === true", "nothing of it in Unread");
+            run("$('#rail .add').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 200 }))");
+            PageWait(w, "document.querySelectorAll('.menu .mi').length === 1 && $('.menu .mi').textContent === 'Reveal Accounts'", "Reveal Accounts on the +");
+            run("$('.menu .mi').click()");
+            PageWait(w, "S.accounts.get('" + k2 + "') && S.accounts.get('" + k2 + "').ready && S.order.join() === '" + k2 + "," + k1 + "'", "it's back in its place");
+            Assert(!HiddenAccounts.Is(s2), "revealed");
+            // The unfriend log in Settings.
+            UnfriendLog.Add(s, "201", "Ben", "ben", new DateTime(2026, 12, 20, 10, 40, 0), new DateTime(2026, 12, 20, 1, 2, 0));
+            UnfriendLog.Add(s, "206", "Lyne", "lyne", new DateTime(2026, 12, 28, 21, 14, 0), null);
+            run("settingsDialog('Unfriends')");
+            PageWait(w, "$('.setpage').textContent.includes('Lyne') && $('.setpage').textContent.includes('Between Dec 20, 2026')", "the unfriend log");
+            Pump(400);
+            Capture(w, Path.Combine(ShotDir, "modern-unfriends.png"));
+            run("settingsOpen.close()");
             w.Detach(second);
             app.Windows.Remove(second);
             second.Exiting = true;
@@ -1761,9 +1890,12 @@ namespace Buzzcord
             Assert(app.Windows[0].Visible, "the buddy list is back");
         }
 
+        static string ShotDir;
+
         static string RenderUi(string dir)
         {
             Directory.CreateDirectory(dir);
+            ShotDir = dir;
             Application.EnableVisualStyles();
             if (SynchronizationContext.Current == null) SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
             PresenceManager.Instance = new PresenceManager();
@@ -1927,6 +2059,11 @@ namespace Buzzcord
             Pump(500);
             Capture(donate, Path.Combine(dir, "donate-gcash.png"));
             donate.Close();
+
+            UnfriendLog.Add(s, "201", "Ben", "ben", new DateTime(2026, 12, 20, 10, 40, 0), new DateTime(2026, 12, 20, 1, 2, 0));
+            UnfriendLogForm.Open();
+            Pump(300);
+            foreach (Form f in Application.OpenForms) if (f is UnfriendLogForm) { Capture(f, Path.Combine(dir, "unfriend-log.png")); f.Close(); break; }
 
             // Auto-Away under your name, the quick-reply alert and the Unread Messages window.
             app.Windows.Add(list);

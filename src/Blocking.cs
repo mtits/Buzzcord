@@ -113,6 +113,7 @@ namespace Buzzcord
 
         BlockedForm(Session s)
         {
+            Tag = s;
             this.s = s;
             Text = "Blocked Users" + (s.Me != null ? " - " + s.Me.DisplayName : "");
             Icon = Icons.AppIcon(32);

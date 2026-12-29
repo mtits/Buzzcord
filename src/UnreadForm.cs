@@ -84,7 +84,7 @@ namespace Buzzcord
         {
             var sig = new StringBuilder();
             int sum = 0;
-            foreach (var w in app.Windows)
+            foreach (var w in app.Shown)
                 foreach (var e in w.Session.UnreadEntries())
                 {
                     string k = Key(w.Session, e.Key);
@@ -102,8 +102,8 @@ namespace Buzzcord
             rows.SuspendLayout();
             foreach (Control c in rows.Controls) c.Dispose();
             rows.Controls.Clear();
-            bool many = app.Windows.Count > 1;
-            foreach (var w in app.Windows)
+            bool many = app.Shown.Count > 1;
+            foreach (var w in app.Shown)
             {
                 var entries = w.Session.UnreadEntries();
                 if (entries.Count == 0) continue;
@@ -213,7 +213,7 @@ namespace Buzzcord
 
         void LoadMissing()
         {
-            foreach (var w in app.Windows)
+            foreach (var w in app.Shown)
                 foreach (var e in w.Session.UnreadEntries())
                 {
                     string k = Key(w.Session, e.Key);
@@ -319,7 +319,7 @@ namespace Buzzcord
                     MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
             markAll.Enabled = false;
             var todo = new List<KeyValuePair<Session, string>>();
-            foreach (var w in app.Windows)
+            foreach (var w in app.Shown)
                 foreach (var e in w.Session.UnreadEntries()) todo.Add(new KeyValuePair<Session, string>(w.Session, e.Key));
             for (int i = 0; i < todo.Count; i++)
             {

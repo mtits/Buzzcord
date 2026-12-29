@@ -25,6 +25,7 @@ namespace Buzzcord
 
         public SearchForm(Session s, Channel channel, Form owner)
         {
+            Tag = s;
             this.s = s;
             this.channel = channel;
             Text = "Search " + s.ChannelTitle(channel);

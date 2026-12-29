@@ -36,6 +36,7 @@ namespace Buzzcord
 
         public AlertsForm(Session s, BuddyListForm owner)
         {
+            Tag = s;
             this.s = s;
             this.owner = owner;
             Text = "Mentions & notifications" + (s.Me != null ? " - " + s.Me.DisplayName : "");

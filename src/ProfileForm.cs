@@ -44,6 +44,7 @@ namespace Buzzcord
 
         ProfileForm(Session s, string userId, string guildId)
         {
+            Tag = s;
             this.s = s;
             this.userId = userId;
             this.guildId = guildId;

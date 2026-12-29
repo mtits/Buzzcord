@@ -91,6 +91,22 @@ async function donateDialog() {
 }
 on('donate', donateDialog);
 
+// ---- Settings > Unfriends: the permanent log ----
+
+function unfriendsBox() {
+  const list = h('div', null, h('p.dim', null, 'Loading…'));
+  host('unfriends').then(all => {
+    const many = new Set(all.map(u => u.account)).size > 1;
+    fill(list, all.length ? all.map(u => {
+      const a = S.accounts.get(u.key), who = [avatar(u.id, u.name, u.pic, 34), h('span.mid', null, h('b.name', null, u.name + (u.user && u.user !== u.name ? ' (' + u.user + ')' : '')), h('small', null, u.when + (many && u.account ? ' · from ' + u.account : '')))];
+      return h('div.item', null, who, u.count > 1 && h('span.tag.bad', { title: 'How often they’ve unfriended you so far' }, u.count + ' times'), u.again && h('span.tag.good', null, 'Friends again'),
+        a && a.ready && !u.again && btn('Add back', async e => { const b = e.target; b.disabled = true; try { await host('accept', u.key, u.id); b.textContent = 'Request sent'; } catch (x) { b.disabled = false; toast(x.message); } }));
+    }) : h('p.empty', null, 'Nobody has unfriended you.'));
+  }).catch(e => fill(list, h('p.err', null, e.message)));
+  return h('div', null, h('p.dim', null, 'Everyone who unfriended you, kept for good. Buzzcord also checks at every start for what happened while it was closed.'), list,
+    h('p.dim', null, 'Discord doesn’t say who ended a friendship, so someone you removed on another device, or a deleted account, shows up here too.'));
+}
+
 function blockedDialog(a) {
   const list = h('div'), draw = () => {
     const now = S.accounts.get(a.key) || a;

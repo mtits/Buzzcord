@@ -60,7 +60,8 @@ namespace Buzzcord
         {
             var s = from.Session;
             var d = DecideFor(s);
-            Record(s, new AlertEntry { Time = DateTime.Now, Kind = kind, Title = title, Text = Shorten(text), ChannelId = channelId, UserId = userId });
+            Quietly(s, kind, title, text, channelId, userId);
+            if (HiddenAccounts.Is(s)) return;   // waits in the history until it's revealed
             if (d.Sound)
             {
                 if (kind == AlertKind.SignIn) Sounds.Door();
@@ -71,6 +72,12 @@ namespace Buzzcord
             // While a game runs, a window on top could interrupt it; the balloon is gentler there.
             if (message && messageId != null && channelId != null && !Gaming) App.QuickReply(from, title, text, channelId, messageId);
             else App.Balloon(from, title, text, channelId, userId);
+        }
+
+        // Only into the history.
+        public static void Quietly(Session s, AlertKind kind, string title, string text, string channelId, string userId)
+        {
+            Record(s, new AlertEntry { Time = DateTime.Now, Kind = kind, Title = title, Text = Shorten(text), ChannelId = channelId, UserId = userId });
         }
 
         static string Shorten(string text)

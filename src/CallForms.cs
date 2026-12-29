@@ -29,6 +29,7 @@ namespace Buzzcord
 
         IncomingCallForm(BuddyListForm owner, Session s, Channel c)
         {
+            Tag = s;
             this.owner = owner;
             session = s;
             channel = c;
