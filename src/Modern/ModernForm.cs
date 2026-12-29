@@ -174,6 +174,13 @@ namespace Buzzcord
             SendAccounts();
         }
 
+        // In the order the accounts are kept in.
+        public void SortAccounts()
+        {
+            accounts.Sort((x, y) => app.Windows.IndexOf(x.Window).CompareTo(app.Windows.IndexOf(y.Window)));
+            SendAccounts();
+        }
+
         void SendAccounts() { Event("accounts", accounts.ConvertAll(a => (object)a.Session.TokenKey)); }
 
         void NewMessage(Account a, JObj m)
@@ -521,9 +528,7 @@ namespace Buzzcord
                     var keys = new List<string>();
                     for (int i = 1; i < args.Count; i++) keys.Add(str(i));   // args[0] is the account on screen, not part of the order
                     app.OrderAccounts(keys);
-                    Func<Account, int> place = x => app.Windows.IndexOf(x.Window);
-                    accounts.Sort((x, y) => place(x).CompareTo(place(y)));
-                    SendAccounts();
+                    SortAccounts();
                     return true;
                 case "find": return ModernModel.FindChannels(s, (id ?? "").TrimStart('#'), a.Previews);
                 case "readGuild":
@@ -548,6 +553,7 @@ namespace Buzzcord
                 case "readUnread": UnreadForm.MarkRead(s, id, null); return true;
                 case "pinServer": Favorites.SetServerPinned(s, id, yes(2)); return true;
                 case "savedAll": BuddyListForm.OpenFolder(Path.Combine(Settings.SaveFolder, AutoSaver.Clean(s.Me != null ? s.Me.Username : ""))); return true;
+                case "hide": BeginInvoke((Action)(() => app.HideAccount(a.Window))); return true;   // after this call
                 case "signOut": BeginInvoke((Action)(() => app.RemoveAccount(a.Window, "signed out from the modern layout"))); return true;
                 case "person": return Person(s, id, await PresenceManager.AppIconUrl(AppOf(s, id)));
                 case "about": return await About(s, id, str(2));

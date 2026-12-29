@@ -25,6 +25,7 @@ namespace Buzzcord
         public QuickReplyForm(BuddyListForm from, string title, string text, string channelId, string messageId, string account)
         {
             this.from = from;
+            Tag = from.Session;
             this.channelId = channelId;
             this.messageId = messageId;
             this.title = title;

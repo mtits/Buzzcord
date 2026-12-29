@@ -14,7 +14,7 @@ function drawRail() {
       type: 'button', title: name + (a && a.unread ? ', ' + a.unread + ' unread' : ''), 'aria-label': 'Account ' + name, 'aria-current': key === S.cur ? 'true' : null,
       'data-key': key, onpointerdown: dragAccount, ondragstart: e => e.preventDefault(), onclick: () => switchTo(key), oncontextmenu: e => { switchTo(key); accountMenu(e, a); }
     }, me ? avatar(a.me, name, me.pic, 42) : h('span.av', { style: 'width:42px;height:42px;background:var(--dim)' }, '…'), me && dot(a.shown), a && a.unread ? h('span.badge.hot', null, a.unread > 99 ? '99+' : a.unread) : null);
-  }), h('button.acc.add', { type: 'button', title: 'Add another account', 'aria-label': 'Add another account', onclick: () => signInDialog() }, icon('plus')),
+  }), h('button.acc.add', { type: 'button', title: 'Add another account', 'aria-label': 'Add another account', onclick: () => signInDialog(), oncontextmenu: e => MAC ? null : showMenu(e, [['Reveal Accounts', revealAccounts]]) }, icon('plus')),
     h('span.grow'), h('button.acc.add', { type: 'button', title: 'Settings', 'aria-label': 'Settings', onclick: () => settingsDialog() }, icon('gear')));
 }
 const redrawRail = throttled(drawRail);
@@ -54,8 +54,16 @@ function accountMenu(e, a) {
   showMenu(e, [['online', 'idle', 'dnd', 'invisible'].map(s => [STATUS[s], () => say('status', a.key, s), { on: a.status === s }]),
     null, ['Set a status message…', () => customStatus(a)], ['Share my game activity', () => say('shares', a.key, !a.shares), { on: a.shares }], ['My profile', () => showPerson(a, a.me)], null,
     ['Open saved files', () => host('savedAll', a.key)], ['Blocked users…', () => blockedDialog(a)],
-    ['Sign out', async () => { if (await confirmBox('Sign out ' + person(a, a.me).name + '?', 'Buzzcord forgets this account on this ' + (MAC ? 'Mac' : 'PC') + '. Saved files stay.', 'Sign out', true)) host('signOut', a.key); }, { danger: true }]].flatMap(x => x && Array.isArray(x[0]) ? x : [x]));
+    !MAC && ['Hide this account…', () => hideAccount(a)],
+    ['Sign out', async () => { if (await confirmBox('Sign out ' + person(a, a.me).name + '?', 'Buzzcord forgets this account on this ' + (MAC ? 'Mac' : 'PC') + '. Saved files stay.', 'Sign out', true)) host('signOut', a.key); }, { danger: true }]].filter(x => x !== false).flatMap(x => x && Array.isArray(x[0]) ? x : [x]));
 }
+// Hidden: signed in, but out of sight and silent until Reveal Accounts on the + (Windows so far).
+async function hideAccount(a) {
+  if (!await confirmBox('Hide ' + person(a, a.me).name + '?', 'It stays signed in, but you won’t see or hear anything from it: no messages, calls or notifications. If you’re in a call on it, you leave the call. To bring it back, right-click the + under your accounts and pick Reveal Accounts.', 'Hide')) return;
+  if (UI.query) searchFor('', true);
+  hideInfo(); closeChat(); say('hide', a.key);
+}
+const revealAccounts = () => say('reveal').then(n => { if (!n) toast('No accounts are hidden.'); });
 function customStatus(a) {
   const i = h('input', { value: a.custom, maxlength: 128, placeholder: 'What’s on your mind?', 'aria-label': 'Status message' });
   dialog('Status message', i, [a.custom && ['Clear', () => host('custom', a.key, '')], ['Save', () => host('custom', a.key, i.value), 'primary']].filter(Boolean));

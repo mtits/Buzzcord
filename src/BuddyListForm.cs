@@ -186,6 +186,12 @@ namespace Buzzcord
             tick.Tick += (s, e) =>
             {
                 if (card.Height > 0) card.Invalidate();
+                // So an unfriend while Buzzcord is closed is dated to within minutes of when it closed.
+                if (Session.IsReady && Session.Gateway.Connected && DateTime.UtcNow - friendsSaved > TimeSpan.FromMinutes(5))
+                {
+                    friendsSaved = DateTime.UtcNow;
+                    UnfriendLog.SaveFriends(Session);
+                }
                 if (typingUntil.Count > 0 && PruneTyping()) list.Invalidate();
             };
             tick.Start();
@@ -215,8 +221,12 @@ namespace Buzzcord
             {
                 var u = Session.GetUser(id);
                 string name = u.DisplayName + (u.Username != null && u.Username != u.DisplayName ? " (" + u.Username + ")" : "");
+                UnfriendLog.Add(Session, id);
                 Notifier.Alert(this, AlertKind.Unfriended, name + " is no longer your friend", "They removed you as a friend, or blocked you.", null, id, true);
-            };            Session.ReactionChanged += (t, d) => { ChatForm c; if (chats.TryGetValue(d.Str("channel_id") ?? "", out c)) c.ReactionChanged(t, d); };
+            };
+            Session.FriendsChanged += () => UnfriendLog.SaveFriends(Session);
+            Session.Ready += CompareFriends;
+            Session.ReactionChanged += (t, d) => { ChatForm c; if (chats.TryGetValue(d.Str("channel_id") ?? "", out c)) c.ReactionChanged(t, d); };
             Favorites.Changed += s => { if (s == Session) MarkDirty(); };
             Action reorder = () => { if (!IsDisposed) Rebuild(); };
             GroupOrder.Changed += reorder;
@@ -238,11 +248,10 @@ namespace Buzzcord
                     list.Invalidate();
                 }
             };
-            Session.SignedOut += async () =>
+            Session.SignedOut += () =>
             {
-                await AppContext.Tell(this, "Discord signed " + (Session.Me != null ? Session.Me.DisplayName : "this account") + " out (the token stopped working). Sign in again with "
-                    + (app.Modern != null ? "the + under your accounts." : "Messenger > Add account."));
-                app.RemoveAccount(this, "Discord rejected the token");
+                if (HiddenAccounts.Is(Session)) signedOut = true;   // told when it's revealed
+                else TellSignedOut();
             };
             PresenceManager.Instance.Changed += () => header.Invalidate();
             Session.VoiceStateChanged += cid => MarkDirty();
@@ -253,6 +262,37 @@ namespace Buzzcord
             state.Text = Session.ConnectionState;
             Theme.Attach(this, () => { list.Invalidate(); header.Invalidate(); card.Invalidate(); voiceBar.Invalidate(); });
             Rebuild();
+        }
+
+        DateTime friendsSaved = DateTime.UtcNow;
+        bool signedOut;
+
+        // Unfriended while Buzzcord was closed or offline: all go in the log, and one alert tells.
+        void CompareFriends()
+        {
+            var gone = UnfriendLog.Compare(Session);
+            for (int i = 0; i < gone.Count; i++)
+            {
+                var e = gone[i];
+                string title = e.Name + (e.User != null && e.User != e.Name ? " (" + e.User + ")" : "") + " is no longer your friend",
+                    text = "They removed you as a friend, or blocked you, while Buzzcord wasn't connected (after " + e.After.Value.ToString("MMM d, h:mm tt") + ").";
+                if (i < gone.Count - 1) Notifier.Quietly(Session, AlertKind.Unfriended, title, text, null, e.Id);
+                else Notifier.Alert(this, AlertKind.Unfriended, title, text + (gone.Count > 1 ? " So did " + (gone.Count - 1) + " more: see the unfriend log." : ""), null, e.Id, true);
+            }
+        }
+
+        // Back from hiding: a call that's ringing rings, and a sign-out that happened meanwhile is told.
+        public void Revealed()
+        {
+            if (signedOut) { signedOut = false; TellSignedOut(); return; }
+            foreach (var cid in new List<string>(Session.Calls.Keys)) if (Session.IsRingingMe(cid)) OnIncomingCall(cid);
+        }
+
+        async void TellSignedOut()
+        {
+            await AppContext.Tell(this, "Discord signed " + (Session.Me != null ? Session.Me.DisplayName : "this account") + " out (the token stopped working). Sign in again with "
+                + (app.Modern != null ? "the + under your accounts." : "Messenger > Add account."));
+            app.RemoveAccount(this, "Discord rejected the token");
         }
 
         void LoadBounds()
@@ -302,6 +342,11 @@ namespace Buzzcord
             if (VoiceManager.IsIn(Session, channelId)) return;
             Channel c;
             if (!Session.PrivateChannels.TryGetValue(channelId, out c)) return;
+            if (HiddenAccounts.Is(Session))
+            {
+                Notifier.Quietly(Session, AlertKind.Call, "Missed call", "You missed a call from " + Session.ChannelTitle(c) + ".", channelId, c.IsDm && c.RecipientIds.Count > 0 ? c.RecipientIds[0] : null);
+                return;
+            }
             // Busy: only the history. Quiet while gaming: a tray balloon. Otherwise the ringing window.
             var d = Notifier.DecideFor(Session);
             if (d.Sound) IncomingCallForm.Open(this, Session, channelId, true);
@@ -327,7 +372,12 @@ namespace Buzzcord
             messenger.DropDownItems.Add(new ToolStripMenuItem("&Unread messages", null, (s, e) => UnreadForm.Open(app)) { ShortcutKeys = Keys.Control | Keys.Shift | Keys.U });
             messenger.DropDownItems.Add("&Blocked users...", null, (s, e) => BlockedForm.Open(Session));
             messenger.DropDownItems.Add(new ToolStripSeparator());
-            messenger.DropDownItems.Add("&Add account...", null, (s, e) => app.AddAccount());
+            HiddenAccounts.OfferReveal(messenger.DropDownItems.Add("&Add account...", null, (s, e) => app.AddAccount()), app);
+            messenger.DropDownItems.Add("&Hide this account", null, async (s, e) =>
+            {
+                if (await AppContext.Ask(this, "Hide this account", "It stays signed in, but you won't see or hear anything from it. To bring it back, right-click \"Add account\" in this menu or the tray menu and pick Reveal Accounts.", "Hide", "Cancel"))
+                    app.HideAccount(this);
+            });
             messenger.DropDownItems.Add("Open &saved files", null, (s, e) => OpenFolder(System.IO.Path.Combine(Settings.SaveFolder, AutoSaver.Clean(Session.Me != null ? Session.Me.Username : ""))));
             messenger.DropDownItems.Add(new ToolStripSeparator());
             messenger.DropDownItems.Add("Sign &out this account", null, (s, e) =>
@@ -373,6 +423,7 @@ namespace Buzzcord
             options.DropDownItems.Add("Switch to the &modern layout", null, (s, e) => app.SetLayout(true));
             options.DropDownItems.Add(TextSizeMenu());
             options.DropDownItems.Add("&Arrange groups...", null, (s, e) => ArrangeGroupsForm.Open(this));
+            options.DropDownItems.Add("&Unfriend log...", null, (s, e) => UnfriendLogForm.Open());
             options.DropDownItems.Add("&Voice settings...", null, (s, e) => { using (var f = new VoiceSettingsForm()) f.ShowDialog(this); });
             options.DropDownItems.Add(AutoAwayMenu());
             options.DropDownItems.Add("Buddy list &shortcut...", null, (s, e) => { using (var f = new HotkeyForm()) f.ShowDialog(this); });
@@ -1431,6 +1482,7 @@ namespace Buzzcord
             string text = m.Str("content");
             if (string.IsNullOrEmpty(text) && m.Arr("attachments") != null && m.Arr("attachments").Count > 0) text = "(sent a file)";
 
+            if (HiddenAccounts.Is(Session)) { Notifier.Quietly(Session, kind, title, text, cid, null); return; }
             if (app.Modern != null)
             {
                 if (app.Modern.IsReading(Session, cid)) return;

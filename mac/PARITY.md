@@ -127,3 +127,8 @@ Later, Windows ported the Mac-only features (see "Ported from the Mac"), so thos
 ## Building and checking the Mac side
 
 `cd mac && ./build.sh --install` builds a universal app. `swift test` runs the tests (MLS vectors, a full call against a fake voice server, game lists, rich presence socket, Auto-Away, devices, shortcut, unread, unfriend detection, upload limits and paste, `Version18Tests` for everything added in 1.8.0, the modern layout's page, call recovery, and video against a fake Discord). Hidden checks are listed at the end of `mac/README.md`.
+
+## Hidden accounts and the unfriend log (Windows, 2026-12-29): candidates for the Mac
+
+- **Hide this account / Reveal Accounts:** `src/HiddenAccounts.cs`, `AppContext.HideAccount` / `Reveal`, setting `Hidden.<account>` (when it was hidden). The page's menu items are behind `!MAC`; the Mac needs to answer `hide` and `reveal`.
+- **Unfriend log:** `src/UnfriendLog.cs`: `unfriends-<account>.jsonl` (append only) and `friends-<account>.json` (compared at every READY). The page's Settings > Unfriends tab is behind `MAC`; the Mac needs to answer `unfriends`.

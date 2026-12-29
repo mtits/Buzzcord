@@ -52,6 +52,7 @@ namespace Buzzcord
         public event Action<string> FriendAccepted;              // user id; your request was accepted
         public event Action<string> FriendSignedIn;              // user id; a friend just came online
         public event Action<string> Unfriended;                  // user id; they removed (or blocked) you
+        public event Action FriendsChanged;                      // a friend, request or block came or went
         public event Action<string, JObj> ReactionChanged;       // gateway event name, data
         public static TimeSpan SignInGrace = TimeSpan.FromSeconds(60);
         DateTime readyAt = DateTime.MaxValue;
@@ -653,6 +654,9 @@ namespace Buzzcord
 
         readonly HashSet<string> removedByMe = new HashSet<string>();
 
+        // You removed them, and Discord's word of it hadn't come yet. Answers once.
+        public bool TakeRemovedByMe(string userId) { return removedByMe.Remove(userId); }
+
         // ---- blocking ----
 
         public bool IsBlocked(string userId)
@@ -837,6 +841,7 @@ namespace Buzzcord
                         if (d.Has("nickname")) Nicknames[id] = d.Str("nickname");
                         if (t == "RELATIONSHIP_ADD" && d.Long("type") == 3 && FriendRequest != null) FriendRequest(id);
                         if (before == 4 && d.Long("type") == 1 && FriendAccepted != null) FriendAccepted(id);
+                        if (FriendsChanged != null) FriendsChanged();
                         Changed();
                         break;
                     }
@@ -849,6 +854,7 @@ namespace Buzzcord
                         // A friendship that ended without you doing it: they unfriended (or blocked) you.
                         bool byMe = removedByMe.Remove(id);
                         if (wasFriend && !byMe && Unfriended != null) Unfriended(id);
+                        if (FriendsChanged != null) FriendsChanged();
                         Changed();
                         break;
                     }

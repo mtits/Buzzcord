@@ -114,8 +114,8 @@ namespace Buzzcord
         static List<Hit> Find(AppContext app, string q)
         {
             var hits = new List<Hit>();
-            bool many = app.Windows.Count > 1;
-            foreach (var w in app.Windows)
+            bool many = app.Shown.Count > 1;
+            foreach (var w in app.Shown)
             {
                 var s = w.Session;
                 if (s.Me == null) continue;

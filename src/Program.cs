@@ -15,9 +15,9 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("A lightweight, old-school messenger for Discord")]
 [assembly: AssemblyCompany("Marc Turtal")]
 [assembly: AssemblyCopyright("Â© 2026 Marc Turtal")]
-[assembly: AssemblyVersion("2.1.2.0")]
-[assembly: AssemblyFileVersion("2.1.2.0")]
-[assembly: AssemblyInformationalVersion("2.1.2")]
+[assembly: AssemblyVersion("2.2.0.0")]
+[assembly: AssemblyFileVersion("2.2.0.0")]
+[assembly: AssemblyInformationalVersion("2.2.0")]
 
 namespace Buzzcord
 {
@@ -174,6 +174,8 @@ namespace Buzzcord
 
         public int WindowCount { get { return windows.Count; } }
         public List<BuddyListForm> Windows { get { return windows; } }
+        // Without the hidden accounts: for everything that shows, counts or names them.
+        public List<BuddyListForm> Shown { get { return windows.FindAll(w => !HiddenAccounts.Is(w.Session)); } }
 
         public AppContext(bool background) : this(background, false) { }
 
@@ -206,7 +208,7 @@ namespace Buzzcord
             menu.Opening += (s, e) =>
             {
                 menu.Items.Clear();
-                foreach (var w in windows)
+                foreach (var w in Shown)
                 {
                     var win = w;
                     string name = win.Session.Me != null ? win.Session.Me.DisplayName : "Signing in...";
@@ -216,14 +218,14 @@ namespace Buzzcord
                 var hk = GlobalHotkey.Saved;
                 menu.Items.Add(new ToolStripMenuItem(Modern != null ? "Open Buzzcord" : "Show buddy lists", null, (a, b) => ShowAll()) { ShortcutKeyDisplayString = hk != null ? hk.ToString() : null });
                 int unread = 0;
-                foreach (var w in windows) unread += w.UnreadCount();
+                foreach (var w in Shown) unread += w.UnreadCount();
                 menu.Items.Add(new ToolStripMenuItem("Unread messages" + (unread > 0 ? " (" + unread + ")" : ""), null, (a, b) => UnreadForm.Open(this))
                 {
                     ShortcutKeyDisplayString = "Ctrl+Shift+U",
                     Font = new Font(menu.Font, unread > 0 ? FontStyle.Bold : FontStyle.Regular)
                 });
                 menu.Items.Add(new ToolStripSeparator());
-                menu.Items.Add("Add account...", null, (a, b) => AddAccount());
+                HiddenAccounts.OfferReveal(menu.Items.Add("Add account...", null, (a, b) => AddAccount()), this);
                 menu.Items.Add("Rich presence status", null, (a, b) => Tell(null, RpcStatus(), "Rich presence"));
                 menu.Items.Add("Donate \u2665", null, (a, b) => { if (Modern != null) Modern.ShowPage("donate", null); else DonateForm.Open(null); });
                 if (Updater.Staged != null && Updater.CanInstall)
@@ -275,7 +277,10 @@ namespace Buzzcord
                 if (!NoticeForm.Accept(null) || !AddAccount()) { ExitAll(); return; }
             }
             else
+            {
                 foreach (var t in tokens) Open(t, !background);
+                if (!background && Modern != null && Shown.Count == 0) Modern.ShowWindow();
+            }
         }
 
         BuddyListForm Open(string token, bool show)
@@ -284,9 +289,11 @@ namespace Buzzcord
             PresenceManager.Instance.Sessions.Add(session);
             var w = new BuddyListForm(session, this);
             windows.Add(w);
-            if (Modern != null) Modern.Attach(w);
+            bool hidden = HiddenAccounts.Is(session);
+            if (hidden) { var handle = w.Handle; }   // never shown, but it still does alerts and saving
+            else if (Modern != null) Modern.Attach(w);
             session.Start();
-            if (show) ShowWindow(w);
+            if (show && !hidden) ShowWindow(w);
             return w;
         }
 
@@ -313,7 +320,7 @@ namespace Buzzcord
                 {
                     w.CloseChats();
                     w.Hide();
-                    Modern.Attach(w);
+                    if (!HiddenAccounts.Is(w.Session)) Modern.Attach(w);
                 }
                 Modern.ShowWindow();
             }
@@ -321,7 +328,7 @@ namespace Buzzcord
             {
                 var old = Modern;
                 Modern = null;
-                foreach (var w in windows) ShowWindow(w);
+                foreach (var w in Shown) ShowWindow(w);
                 old.Exiting = true;
                 old.Close();
             }
@@ -343,10 +350,78 @@ namespace Buzzcord
         public void SignedIn(string token)
         {
             foreach (var w in windows)
-                if (w.Session.Token == token) { ShowWindow(w); return; }
+                if (w.Session.Token == token)
+                {
+                    if (HiddenAccounts.Is(w.Session)) Reveal(new List<BuddyListForm> { w });
+                    ShowWindow(w);
+                    return;
+                }
+            // Signing in again to a hidden account, with a new token: the new sign-in replaces the hidden one.
+            string key = new Session(token).TokenKey;
+            var old = windows.Find(w => w.Session.TokenKey == key && HiddenAccounts.Is(w.Session));
+            if (old != null) HiddenAccounts.Set(old.Session, false);
             var win = Open(token, true);
+            if (old != null) RemoveAccount(old, "signed in again");
             PersistAccounts();
             ShowWindow(win);
+        }
+
+        // ---- hidden accounts ----
+
+        public void HideAccount(BuddyListForm w)
+        {
+            var s = w.Session;
+            if (HiddenAccounts.Is(s)) return;
+            HiddenAccounts.Set(s, true);   // first, so what closing its windows records stays quiet
+            if (VoiceManager.Current != null && VoiceManager.Current.Session == s) VoiceManager.Leave();
+            if (Modern != null) Modern.Detach(w);
+            w.CloseChats();
+            HiddenAccounts.CloseWindows(s);
+            w.Hide();
+            if (balloonFrom == w)
+            {
+                balloonFrom = null;
+                tray.Visible = false;   // takes a balloon that's still up with it
+                tray.Visible = true;
+            }
+            UnfriendLogForm.Refill();
+            lastUnread = -1;
+            UpdateBadge();
+        }
+
+        // Brings every hidden account back, with what came in meanwhile. Returns how many there were.
+        public int RevealAccounts()
+        {
+            var list = windows.FindAll(w => HiddenAccounts.Is(w.Session));
+            if (list.Count > 0) Reveal(list);
+            return list.Count;
+        }
+
+        void Reveal(List<BuddyListForm> list)
+        {
+            var news = new List<string>();
+            BuddyListForm loud = null;
+            foreach (var w in list)
+            {
+                var s = w.Session;
+                var since = HiddenAccounts.Since(s);
+                HiddenAccounts.Set(s, false);
+                if (Modern != null) Modern.Attach(w); else ShowWindow(w);
+                int unread = w.UnreadCount(), alerts = Notifier.History(s).FindAll(a => !a.Seen && a.Time >= since).Count;
+                if (unread + alerts == 0) continue;
+                if (Notifier.DecideFor(s).Balloon) loud = w;
+                news.Add((s.Me != null ? s.Me.DisplayName : "Account") + ": " + unread + " unread, " + alerts + (alerts == 1 ? " notification" : " notifications"));
+            }
+            if (Modern != null) Modern.SortAccounts();
+            UnfriendLogForm.Refill();
+            lastUnread = -1;
+            UpdateBadge();
+            if (loud != null)
+            {
+                Balloon(loud, "While hidden", string.Join("\n", news), null, null);
+                if (Notifier.DecideFor(loud.Session).Sound) Sounds.Ding();
+            }
+            foreach (var w in list) w.Revealed();
         }
 
         // Every question and message goes through these two, so each layout asks in its own look.
@@ -382,6 +457,7 @@ namespace Buzzcord
         {
             Program.Log("accounts: removing " + (w.Session.Me != null ? w.Session.Me.Username : "?") + " (" + reason + ")");
             w.Session.Stop();
+            if (HiddenAccounts.Is(w.Session)) HiddenAccounts.Set(w.Session, false);
             PresenceManager.Instance.Sessions.Remove(w.Session);
             windows.Remove(w);
             if (Modern != null) Modern.Detach(w);
@@ -432,7 +508,7 @@ namespace Buzzcord
         public void ShowAll()
         {
             if (Modern != null) Modern.ShowWindow();
-            else foreach (var w in windows) ShowWindow(w);
+            else foreach (var w in Shown) ShowWindow(w);
         }
 
         void ShowWindow(BuddyListForm w)
@@ -458,7 +534,7 @@ namespace Buzzcord
         {
             if (string.IsNullOrEmpty(text)) text = "(sent a file)";
             if (text.Length > 200) text = text.Substring(0, 200) + "...";
-            string prefix = windows.Count > 1 && from.Session.Me != null ? "[" + from.Session.Me.DisplayName + "] " : "";
+            string prefix = Shown.Count > 1 && from.Session.Me != null ? "[" + from.Session.Me.DisplayName + "] " : "";
             balloonAction = null;
             balloonFrom = from;
             balloonChannel = channelId;
@@ -468,7 +544,7 @@ namespace Buzzcord
 
         public void QuickReply(BuddyListForm from, string title, string text, string channelId, string messageId)
         {
-            string account = windows.Count > 1 && from.Session.Me != null ? from.Session.Me.DisplayName : null;
+            string account = Shown.Count > 1 && from.Session.Me != null ? from.Session.Me.DisplayName : null;
             QuickReplyForm.Show(from, title, text, channelId, messageId, account);
         }
 
@@ -580,7 +656,7 @@ namespace Buzzcord
             int total = 0;
             foreach (var w in windows)
             {
-                int n = w.UnreadCount();
+                int n = HiddenAccounts.Is(w.Session) ? 0 : w.UnreadCount();
                 total += n;
                 w.SetTaskbarBadge(n);
             }

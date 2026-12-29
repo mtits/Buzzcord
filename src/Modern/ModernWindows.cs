@@ -39,6 +39,8 @@ namespace Buzzcord
                     var found = new List<object>();
                     foreach (var g in PresenceManager.Instance.Detector.Search(str(0), 40)) found.Add(Json.O("id", g.AppId, "name", g.Name));
                     return found;
+                case "reveal": return app.RevealAccounts();
+                case "unfriends": return Unfriends();
                 case "answer": Answer(str(0), yes(1)); return true;
                 case "signIn":
                     if (str(0) == "qr") StartQr();
@@ -47,6 +49,21 @@ namespace Buzzcord
                     return true;
             }
             return NotMine;
+        }
+
+        // The permanent log, newest first.
+        List<object> Unfriends()
+        {
+            var list = new List<object>();
+            foreach (var e in UnfriendLog.All())
+            {
+                var w = app.Windows.Find(x => x.Session.TokenKey == e.AccountKey);
+                int rel = 0;
+                if (w != null) w.Session.Relationships.TryGetValue(e.Id, out rel);
+                list.Add(Json.O("key", w != null ? e.AccountKey : null, "id", e.Id, "name", e.Name, "user", e.User, "account", e.Account, "when", UnfriendLog.When(e), "count", e.Count,
+                    "again", rel == 1, "pic", w != null ? w.Session.GetUser(e.Id).AvatarUrl(64) : null));
+            }
+            return list;
         }
 
         // ---- audio ----
