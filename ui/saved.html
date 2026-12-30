@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<!-- Everything here is on this computer: the page can't reach the internet, even if a message tried to. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file:; style-src file: 'unsafe-inline'; img-src file:; media-src file:">
+<title>Whole chat</title>
+<link rel="stylesheet" href="Whole%20chat%20data/saved.css">
+</head>
+<body>
+<header>
+<div><h1 id="title"></h1><p id="about"></p></div>
+<select id="months" aria-label="Go to a month"></select>
+<input id="find" type="search" placeholder="Search this chat" aria-label="Search this chat" spellcheck="false">
+</header>
+<main id="chat" tabindex="-1"><div id="messages"></div></main>
+<section id="results" aria-label="Search results" hidden></section>
+<script src="Whole%20chat%20data/saved.js"></script>
+<script src="Whole%20chat%20data/about.js"></script>
+</body>
+</html>

@@ -54,6 +54,8 @@ namespace Buzzcord
             Check("Unfriend detection", UnfriendTest);
             Check("Unfriend log: live, while closed, permanent", UnfriendLogTest);
             Check("Hidden accounts: silent, uncounted, back on reveal", HiddenAccountTest);
+            Check("Download whole chat: everything, once, and on from a stop", ChatDownloadTest);
+            Check("Download whole chat: the queue", ChatDownloadQueueTest);
             Check("Group order", GroupOrderTest);
             Check("Accepting a friend request, captcha included", AcceptFriendTest);
             Check("The channel a server opens on", StartChannelTest);
@@ -1345,6 +1347,192 @@ namespace Buzzcord
             }
         }
 
+        // A chat of any length on a pretend Discord: message n is sent n minutes after 1 Jan 2025.
+        class PretendChat : System.Net.Http.HttpMessageHandler
+        {
+            public readonly List<JObj> Messages = new List<JObj>();
+            public readonly List<string> Asked = new List<string>();
+            public Func<string, int> Fails = url => 0;   // a status to answer with instead
+            public Func<JObj, byte[]> Bytes = a => new byte[a.Long("size")];
+            public static string Id(int n) { return (((1735689600000L + n * 60000L - 1420070400000L) << 22) + n).ToString(); }
+
+            public JObj Add(int n, string by, string text, params object[] more)
+            {
+                var m = Json.O("type", 0L, "content", text, "channel_id", "500", "author", Json.O("id", by, "username", by == "100" ? "marc" : "alyssa", "global_name", by == "100" ? "Marc" : "Alyssa"),
+                    "attachments", new List<object>(), "embeds", new List<object>(), "id", Id(n));
+                for (int i = 0; i < more.Length; i += 2) m[(string)more[i]] = more[i + 1];
+                Messages.Add(m);
+                return m;
+            }
+
+            public static JObj File(string id, string name, int size, string type)
+            {
+                return Json.O("id", id, "filename", name, "size", (long)size, "content_type", type, "width", 40L, "height", 30L, "url", "https://cdn.discordapp.com/attachments/500/" + id + "/" + name + "?ex=1", "proxy_url", "https://media.discordapp.net/attachments/500/" + id + "/" + name + "?ex=1");
+            }
+
+            protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage r, CancellationToken stop)
+            {
+                string url = r.RequestUri.ToString();
+                lock (Asked) Asked.Add(url);
+                int status = Fails(url);
+                var answer = new System.Net.Http.HttpResponseMessage(status == 0 ? System.Net.HttpStatusCode.OK : (System.Net.HttpStatusCode)status);
+                var page = System.Text.RegularExpressions.Regex.Match(url, @"/channels/500/messages\?limit=100(?:&before=(\d+))?$");
+                if (status != 0) answer.Content = new System.Net.Http.StringContent("{}");
+                else if (page.Success)
+                {
+                    var list = Messages.FindAll(m => !page.Groups[1].Success || Snowflake.Compare(m.Str("id"), page.Groups[1].Value) < 0);
+                    list.Sort((x, y) => Snowflake.Compare(y.Str("id"), x.Str("id")));
+                    answer.Content = new System.Net.Http.StringContent(Json.Write(list.Take(100).Cast<object>().ToList()));
+                }
+                else if (url.EndsWith("/refresh-urls")) answer.Content = new System.Net.Http.StringContent("{\"refreshed_urls\":[{\"original\":\"https://cdn.discordapp.com/attachments/500/9002/lost.zip?ex=1\",\"refreshed\":\"https://cdn.discordapp.com/attachments/500/9002/lost.zip?ex=2\"}]}");
+                else
+                {
+                    var file = Messages.SelectMany(m => m.Objs("attachments")).FirstOrDefault(a => url.Contains("/" + a.Str("id") + "/"));
+                    answer.Content = new System.Net.Http.ByteArrayContent(file != null ? Bytes(file) : TinyPng);
+                }
+                return Task.FromResult(answer);
+            }
+            static readonly byte[] TinyPng = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==");
+            public int Count(string part) { lock (Asked) return Asked.Count(x => x.Contains(part)); }
+        }
+
+        static void WithChat(PretendChat d, Action<Session, string> test)
+        {
+            string old = Settings.Get("SaveFolder", ""), dir = Path.Combine(Path.GetTempPath(), "Buzzcord chat " + Guid.NewGuid().ToString("N").Substring(0, 8));
+            int pause = ChatDownload.PauseMs;
+            Settings.Set("SaveFolder", dir);
+            ChatDownload.PauseMs = 0;
+            Api.HandlerForTest = d;
+            try { test(FakeSession("ZG93bmxvYWQ.fake.token"), dir); }
+            finally
+            {
+                Api.HandlerForTest = null;
+                ChatDownload.PauseMs = pause;
+                Settings.Set("SaveFolder", old);
+                Settings.Set("ChatDownloads", "");
+                try { Directory.Delete(dir, true); } catch (Exception) { }
+            }
+        }
+
+        static void FillChat(PretendChat d)
+        {
+            for (int i = 1; i <= 1234; i++) d.Add(i, i % 3 == 0 ? "100" : "200", "message " + i);
+            // Two pictures with one name, sent together; a file that's gone; a video; a voice note.
+            d.Add(1300, "200", "", "attachments", new List<object> { PretendChat.File("9000", "image.png", 1000, "image/png"), PretendChat.File("9001", "image.png", 2000, "image/png") });
+            d.Add(1301, "200", "", "attachments", new List<object> { PretendChat.File("9002", "lost.zip", 10, "application/zip") });
+            d.Add(1302, "100", "see <b>this</b> <:kek:777> <@200> https://example.com/a", "attachments", new List<object> { PretendChat.File("9003", "clip & more #1.mp4", 3000, "video/mp4") });
+            d.Add(1303, "200", "", "message_reference", Json.O("type", 1L), "message_snapshots", new List<object> { Json.O("message", Json.O("content", "passed on", "attachments", new List<object> { PretendChat.File("9004", "forwarded.png", 500, "image/png") })) });
+        }
+
+        static string ChatDownloadTest()
+        {
+            var d = new PretendChat();
+            FillChat(d);
+            string said = null;
+            WithChat(d, (s, dir) =>
+            {
+                var c = s.FindChannel("500");
+                Func<ChatDownload, Exception> run = x => { try { Task.Run(() => x.Run()).Wait(); return null; } catch (AggregateException ex) { return ex.GetBaseException(); } };
+                // One of the pictures was saved by itself before, under the name Buzzcord gives it.
+                string folder = AutoSaver.FolderFor(s, c);
+                Directory.CreateDirectory(folder);
+                string mine = Path.Combine(folder, AutoSaver.NameFor(d.Messages.Last(m => m.Arr("attachments").Count == 2), PretendChat.File("9000", "image.png", 1000, "image/png")));
+                File.WriteAllBytes(mine, new byte[1000]);
+
+                // The connection goes after five pages.
+                int pages = 0;
+                d.Fails = url => url.Contains("lost.zip") ? 404 : url.Contains("/messages?") && ++pages > 5 ? 502 : 0;
+                var first = new ChatDownload(s, c);
+                Assert(run(first) is ApiException && first.Messages == 500, "stopped after " + first.Messages);
+                Assert(!File.Exists(first.PagePath), "no page yet");
+                // Discord sends more before it goes on, and a crash cut the last line short.
+                d.Add(1400, "200", "while it was stopped");
+                File.AppendAllText(Path.Combine(folder, "Whole chat data", "messages.jsonl"), "{\"id\":\"123\",\"cont");
+                d.Fails = url => url.Contains("lost.zip") ? 404 : 0;
+                int asked = d.Count("/messages?");
+                var second = new ChatDownload(s, c);
+                var ex2 = run(second);
+                Assert(ex2 == null, "second run: " + ex2);
+                Assert(second.Messages == 1239 && second.State == "done", "all of them: " + second.Messages);
+                Assert(d.Count("/messages?") - asked <= 11, "it went on instead of starting over: " + (d.Count("/messages?") - asked) + " requests");
+                Assert(second.Files == 4 && second.Missing == 1, second.Files + " files, " + second.Missing + " missing");
+                Assert(d.Count("/attachments/500/9000/") == 0, "a file that was already saved isn't downloaded again");
+                Assert(Directory.GetFiles(folder, "*image*.png").Length == 2 && Directory.GetFiles(folder, "*.part", SearchOption.AllDirectories).Length == 0, "two pictures with one name");
+
+                // The page: every message once, in order, nothing from the internet, nothing unescaped.
+                string data = Path.Combine(folder, "Whole chat data");
+                var all = new List<JObj>();
+                for (int i = 0; File.Exists(Path.Combine(data, "pages", i + ".js")); i++)
+                {
+                    string js = File.ReadAllText(Path.Combine(data, "pages", i + ".js"));
+                    foreach (var o in (List<object>)Json.Parse(js.Substring(js.IndexOf(',') + 1, js.Length - js.IndexOf(',') - 3))) all.Add((JObj)o);
+                }
+                Assert(all.Count == 1239, "on the page: " + all.Count);
+                for (int i = 1; i < all.Count; i++) Assert(Snowflake.Compare(all[i - 1].Str("id"), all[i].Str("id")) < 0, "order at " + i);
+                var clip = all.Find(m => m.Str("html").Contains("this"));
+                Assert(clip.Str("html").Contains("&lt;b&gt;") && !clip.Str("html").Contains("app://") && clip.Str("html").Contains("<img class=\"e\" src=\"Whole%20chat%20data/media/"), "text: " + clip.Str("html"));
+                foreach (var f in all.SelectMany(m => m.Objs("files")))
+                    Assert(f.Str("name") == "lost.zip" ? f.Str("src") == null : File.Exists(Path.Combine(folder, Uri.UnescapeDataString(f.Str("src")))), "file " + f.Str("name") + ": " + f.Str("src"));
+                Assert(!Json.Write(all).Contains("discordapp"), "nothing points at Discord");
+                Assert(all.Exists(m => m.Bool("forwarded") && m.Str("html") == "passed on" && m.Arr("files").Count == 1), "a forwarded message");
+                Assert(File.ReadAllText(second.PagePath).Contains("Content-Security-Policy"), "the page");
+
+                // Later: only what's new is asked for, and the lost file turns up with a fresh link.
+                d.Add(1500, "100", "one more");
+                d.Fails = url => url.Contains("lost.zip?ex=1") ? 404 : 0;
+                asked = d.Count("/messages?");
+                var third = new ChatDownload(s, c);
+                var ex3 = run(third);
+                Assert(ex3 == null && third.Messages == 1240 && third.Missing == 0 && third.Files == 5, "later: " + ex3 + " " + third.Messages + ", " + third.Missing + " missing");
+                Assert(d.Count("/messages?") - asked == 1, "one request for what's new");
+                said = third.Messages + " messages, " + d.Asked.Count + " requests";
+            });
+            return said;
+        }
+
+        static string ChatDownloadQueueTest()
+        {
+            var d = new PretendChat();
+            for (int i = 1; i <= 250; i++) d.Add(i, "200", "message " + i);
+            var before = SynchronizationContext.Current;
+            SynchronizationContext.SetSynchronizationContext(null);
+            try
+            {
+                WithChat(d, (s, dir) =>
+                {
+                    Func<ChatDownload, string, bool> gets = (x, state) => SpinWait.SpinUntil(() => x.State == state, 20000);
+                    int bad = 0;
+                    d.Fails = url => url.Contains("before") && bad++ < 2 ? 503 : 0;
+                    var a = ChatDownloads.Start(s, s.FindChannel("500"));
+                    Assert(ChatDownloads.Start(s, s.FindChannel("500")) == a, "one download for one chat");
+                    Assert(gets(a, "done") && a.Messages == 250, "it tries again by itself: " + a.State + " " + a.Note);
+                    Assert(SpinWait.SpinUntil(() => Settings.Get("ChatDownloads", "") == "", 5000), "nothing left to go on with");
+                    Assert(ChatDownloads.PageOf(s, s.FindChannel("500")) == a.PagePath, "its page");
+
+                    d.Fails = url => url.Contains("/messages?") ? 403 : 0;
+                    var b = ChatDownloads.Start(s, s.FindChannel("500"));
+                    Assert(b != a && gets(b, "failed") && b.Note != null, "refused: " + b.State);
+
+                    // Stopped by the user while it waits for the connection: not remembered.
+                    ChatDownload.PauseMs = 100;
+                    d.Fails = url => url.Contains("/messages?") ? 503 : 0;
+                    var c = ChatDownloads.Start(s, s.FindChannel("500"));
+                    Assert(SpinWait.SpinUntil(() => c.State == "waiting" && c.Note != null, 20000), "waiting: " + c.State);
+                    Assert(Settings.Get("ChatDownloads", "") == s.TokenKey + ":500", "goes on after a restart");
+                    ChatDownloads.Cancel(c);
+                    Assert(gets(c, "stopped") && Settings.Get("ChatDownloads", "") == "", "stopped");
+                    Thread.Sleep(200);
+                    ChatDownloads.Forget(s);
+                    Assert(ChatDownloads.All.Count == 0, "gone with its account");
+                    bool refused = false;
+                    try { ChatDownloads.Start(s, s.FindChannel("911")); } catch (InvalidOperationException) { refused = true; }
+                    Assert(refused, "servers aren't downloaded");
+                });
+            }
+            finally { SynchronizationContext.SetSynchronizationContext(before); }
+            return null;
+        }
+
         static T With<T>(PretendApi d, Func<T> make)
         {
             Api.HandlerForTest = d;
@@ -1804,6 +1992,22 @@ namespace Buzzcord
             // The unfriend log in Settings.
             UnfriendLog.Add(s, "201", "Ben", "ben", new DateTime(2026, 12, 20, 10, 40, 0), new DateTime(2026, 12, 20, 1, 2, 0));
             UnfriendLog.Add(s, "206", "Lyne", "lyne", new DateTime(2026, 12, 28, 21, 14, 0), null);
+            // Whole chats being downloaded, under the list.
+            ChatDownloads.All.Add(new ChatDownload(s2, s2.FindChannel("500")) { State = "messages", Messages = 23400, Files = 1412, Reached = "Mar 4, 2024" });
+            ChatDownloads.All.Add(new ChatDownload(s2, s2.FindChannel("501")) { State = "done", Messages = 812, Files = 37, Missing = 1 });
+            ChatDownloads.Tell();
+            PageWait(w, "document.querySelectorAll('.download').length === 2 && $('.downloads').textContent.includes('23,400 messages, 1,412 files, back to Mar 4, 2024')", "downloads under the list");
+            run("downloadDialog(S.accounts.get('" + k2 + "'), S.accounts.get('" + k2 + "').chats.find(c => c.id === '501'))");
+            PageWait(w, "$('.dialog') && $('.dialog').textContent.includes('back to the first one')", "the question before a download");
+            Pump(300);
+            Capture(w, Path.Combine(ShotDir, "modern-downloads.png"));
+            run("$('.dialog header button').click()");
+            ChatDownloadsForm.Open();
+            Pump(300);
+            foreach (Form f in Application.OpenForms) if (f is ChatDownloadsForm) { Capture(f, Path.Combine(ShotDir, "chat-downloads.png")); f.Close(); break; }
+            ChatDownloads.All.Clear();
+            ChatDownloads.Tell();
+            PageWait(w, "$('.downloads').hidden", "no downloads left");
             run("settingsDialog('Unfriends')");
             PageWait(w, "$('.setpage').textContent.includes('Lyne') && $('.setpage').textContent.includes('Between Dec 20, 2026')", "the unfriend log");
             Pump(400);

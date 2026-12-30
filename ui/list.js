@@ -75,7 +75,7 @@ const searchBox = h('input', { type: 'search', placeholder: 'Search friends, cha
 const meBox = h('div.mebox'), tabs = h('div.tabs'), listBox = h('div.list', { tabindex: '-1' }), net = h('div.netstate', { role: 'status', hidden: true }), callBox = h('div.callbox', { hidden: true });
 
 function buildSide() {
-  fill($('#side'), meBox, h('div.sidehead', null, h('div.search', null, icon('search', 18), searchBox), iconBtn('plus', 'Add a friend', () => addFriend(''))), net, tabs, listBox, callBox);
+  fill($('#side'), meBox, h('div.sidehead', null, h('div.search', null, icon('search', 18), searchBox), iconBtn('plus', 'Add a friend', () => addFriend(''))), net, tabs, listBox, downloadBox, callBox);
 }
 function drawMe(a) {
   const me = person(a, a.me), line = a.game ? a.game : a.custom || 'Set a status message';
@@ -283,7 +283,7 @@ function chatMenu(e, a, c) {
 }
 const chatItems = (a, c) => [['Open', () => openChat(a.key, c.id)], (c.unread || c.mentions) && ['Mark as read', () => say('read', a.key, c.id)],
   [c.pinned ? 'Unpin from Favorites' : 'Pin to Favorites', () => say('pin', a.key, c.id, !c.pinned)], c.kind !== 'dm' && ['Notify me about every message', () => say('follow', a.key, c.id, !c.followed), { on: c.followed }],
-  c.kind === 'channel' ? null : ['Open saved files', () => host('saved', a.key, c.id)]].filter(x => x);
+  c.kind === 'channel' ? null : ['Open saved files', () => host('saved', a.key, c.id)], !MAC && c.kind !== 'channel' && ['Download whole chat…', () => downloadDialog(a, c)]].filter(x => x);
 function personMenu(e, a, id, guild, c) {
   c = c || a.chats.find(x => x.kind === 'dm' && x.user === id);
   const rel = a.friends.includes(id) ? 1 : a.blocked.includes(id) ? 2 : a.incoming.includes(id) ? 3 : a.outgoing.includes(id) ? 4 : 0, me = id === a.me, t = callIsIn(a, S.call && S.call.channel) && S.call.people.find(p => p.id === id);
@@ -301,6 +301,24 @@ async function openPerson(a, id) {
   if (c) return openChat(a.key, c.id);
   try { openChat(a.key, (await host('dm', a.key, id)).id); } catch (e) { toast(e.message); }
 }
+
+// ---- Whole chats being downloaded, under the list ----
+
+async function downloadDialog(a, c) {
+  const have = await say('downloaded', a.key, c.id).catch(() => null); if (have === null) return;
+  const go = () => host('download', a.key, c.id);
+  if (have) return dialog('Download whole chat', h('p', null, 'You’ve downloaded this chat before. Buzzcord can add what’s new since then.'), [['Open it', () => host('downloadOpen', a.key, c.id)], ['Get what’s new', go, 'primary']]);
+  dialog('Download whole chat', [h('p', null, 'Saves every message, picture, video and file in ' + chatTitle(a, c) + ', back to the first one, with a page you can read without the internet.'),
+    h('p.dim.gap', null, 'It goes slowly on purpose, so a long chat can take hours and a lot of disk space. You can keep using Buzzcord, and it goes on after a restart.'),
+    h('p.dim.gap', null, 'Discord doesn’t allow apps like Buzzcord, and downloading a lot is easier to notice than normal use.')], [['Cancel'], ['Download', go, 'primary']]);
+}
+const downloadBox = h('div.downloads', { hidden: true });
+on('downloads', list => {
+  downloadBox.hidden = !list.length;
+  fill(downloadBox, list.map(d => h('div.download', null, icon('save', 18), h('span.mid', null, h('b.name', null, d.title), h('small', { title: d.text }, d.text)),
+    d.done && btn('Open', () => host('downloadOpen', d.key, d.id), 'link'), !d.active && !d.done && btn('Continue', () => say('download', d.key, d.id), 'link'),
+    iconBtn('close', d.active ? 'Stop downloading ' + d.title : 'Put away', () => say(d.active ? 'downloadStop' : 'downloadHide', d.key, d.id)))));
+});
 
 // ---- The call, under the list ----
 

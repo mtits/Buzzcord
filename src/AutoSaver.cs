@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.Net.Http;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -54,47 +55,98 @@ namespace Buzzcord
             if (c == null || !(c.IsDm && SaveDms || c.IsGroup && SaveGroups)) return;
             EnsureStarted();
             string folder = FolderFor(s, c);
-            DateTime when = Snowflake.Time(m.Str("id"));
             foreach (var o in atts)
             {
                 var a = o as JObj;
                 if (a == null || a.Str("id") == null || a.Str("url") == null) continue;
                 lock (saved) if (saved.Contains(a.Str("id"))) continue;
-                string name = when.ToString("yyyy-MM-dd HH.mm.ss") + " " + Clean(a.Str("filename") ?? "file");
-                queue.Add(new Job { Id = a.Str("id"), Url = a.Str("url"), Path = Path.Combine(folder, name) });
+                queue.Add(new Job { Id = a.Str("id"), Url = a.Str("url"), Path = Path.Combine(folder, NameFor(m, a)) });
             }
         }
+
+        // When it was sent, then its own name; a long one is cut without losing its extension.
+        public static string NameFor(JObj m, JObj a)
+        {
+            string file = Clean((a.Str("filename") ?? "file"), 200);
+            if (file.Length > 80)
+            {
+                int dot = file.LastIndexOf('.');
+                string ext = dot > 0 && file.Length - dot <= 10 ? file.Substring(dot) : "";
+                file = file.Substring(0, 80 - ext.Length) + ext;
+            }
+            return Snowflake.Time(m.Str("id")).ToString("yyyy-MM-dd HH.mm.ss") + " " + file;
+        }
+
+        // Files being written right now, by this or by a chat download, so neither does the other's.
+        static readonly HashSet<string> busy = new HashSet<string>(), taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // For Download whole chat: the name of this file in folder, downloading it if it isn't there.
+        // used: whether a name belongs to another file of the chat.
+        public static async Task<string> Fetch(HttpClient http, string id, string url, string folder, string name, long size, Func<string, bool> used, CancellationToken stop)
+        {
+            EnsureStarted();
+            while (true)
+            {
+                lock (saved) if (busy.Add(id)) break;
+                await Task.Delay(200, stop).ConfigureAwait(false);
+            }
+            string path = null;
+            try
+            {
+                lock (saved) path = Free(Path.Combine(folder, name), p => size > 0 && new FileInfo(p).Length == size && !used(Path.GetFileName(p)));
+                if (!File.Exists(path)) await Api.Download(http, url, path, stop).ConfigureAwait(false);
+                Remember(id);
+                return Path.GetFileName(path);
+            }
+            finally { Done(id, path); }
+        }
+
+        // The first of "name.ext", "name (2).ext" and so on that no file has, or that mine says is the
+        // one meant. Kept for the caller until Done. Call with saved locked.
+        static string Free(string wanted, Func<string, bool> mine)
+        {
+            string path = wanted;
+            for (int n = 2; ; n++)
+            {
+                if (!taken.Contains(path) && (!File.Exists(path) || mine(path))) break;
+                path = Path.Combine(Path.GetDirectoryName(wanted), Path.GetFileNameWithoutExtension(wanted) + " (" + n + ")" + Path.GetExtension(wanted));
+            }
+            taken.Add(path);
+            return path;
+        }
+
+        static void Done(string id, string path) { lock (saved) { busy.Remove(id); if (path != null) taken.Remove(path); } }
+
+        static void Remember(string id) { lock (saved) if (saved.Add(id)) File.AppendAllText(IndexPath, id + "\n"); }
 
         static void Worker()
         {
             foreach (var job in queue.GetConsumingEnumerable())
             {
-                lock (saved) if (saved.Contains(job.Id)) continue;
+                lock (saved) if (saved.Contains(job.Id) || !busy.Add(job.Id)) continue;
+                string path = null;
                 try
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(job.Path));
-                    string path = job.Path;
-                    for (int n = 2; File.Exists(path); n++)
-                        path = Path.Combine(Path.GetDirectoryName(job.Path), Path.GetFileNameWithoutExtension(job.Path) + " (" + n + ")" + Path.GetExtension(job.Path));
+                    lock (saved) path = Free(job.Path, p => false);
                     Api.Download(job.Url, path).Wait();
-                    lock (saved)
-                    {
-                        saved.Add(job.Id);
-                        File.AppendAllText(IndexPath, job.Id + "\n");
-                    }
+                    Remember(job.Id);
                     if (FileSaved != null) FileSaved(path);
                 }
                 catch (Exception ex) { Program.Log("autosave " + job.Url + ": " + (ex.InnerException ?? ex).Message); }
+                finally { Done(job.Id, path); }
             }
         }
 
-        public static string Clean(string name)
+        public static string Clean(string name) { return Clean(name, 80); }
+
+        static string Clean(string name, int max)
         {
             var sb = new StringBuilder();
             foreach (char ch in name ?? "")
                 sb.Append(Array.IndexOf(Path.GetInvalidFileNameChars(), ch) >= 0 ? '_' : ch);
             string r = sb.ToString().Trim().TrimEnd('.');
-            if (r.Length > 80) r = r.Substring(0, 80);
+            if (r.Length > max) r = r.Substring(0, max);
             return r.Length == 0 ? "_" : r;
         }
     }

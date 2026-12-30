@@ -275,16 +275,49 @@ namespace Buzzcord
 
         public static async Task Download(string url, string dest)
         {
-            using (var c = NewHttp())
-            using (var resp = await c.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false))
+            using (var c = NewHttp()) await Download(c, url, dest, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        // The file isn't there (anymore), so trying again won't help.
+        public class GoneException : Exception { public GoneException(int status) : base("The file is gone (" + status + ").") { } }
+
+        // Gives up when a minute goes by without any data.
+        public static async Task Download(HttpClient c, string url, string dest, CancellationToken stop)
+        {
+            using (var resp = await c.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, stop).ConfigureAwait(false))
             {
+                int status = (int)resp.StatusCode;
+                if (status == 403 || status == 404 || status == 410) throw new GoneException(status);
                 resp.EnsureSuccessStatusCode();
                 string tmp = dest + ".part";
-                using (var src = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                using (var dst = File.Create(tmp))
-                    await src.CopyToAsync(dst).ConfigureAwait(false);
-                if (File.Exists(dest)) File.Delete(dest);
-                File.Move(tmp, dest);
+                try
+                {
+                    using (var src = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                    using (var dst = File.Create(tmp))
+                    {
+                        var buffer = new byte[81920];
+                        while (true)
+                        {
+                            var read = src.ReadAsync(buffer, 0, buffer.Length);
+                            using (var done = CancellationTokenSource.CreateLinkedTokenSource(stop))
+                            {
+                                if (await Task.WhenAny(read, Task.Delay(60000, done.Token)).ConfigureAwait(false) != read)
+                                {
+                                    var ignore = read.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                                    stop.ThrowIfCancellationRequested();
+                                    throw new TimeoutException("The download stalled.");
+                                }
+                                done.Cancel();
+                            }
+                            int n = await read.ConfigureAwait(false);
+                            if (n == 0) break;
+                            dst.Write(buffer, 0, n);
+                        }
+                    }
+                    if (File.Exists(dest)) File.Delete(dest);
+                    File.Move(tmp, dest);
+                }
+                finally { try { File.Delete(tmp); } catch (Exception) { } }
             }
         }
 

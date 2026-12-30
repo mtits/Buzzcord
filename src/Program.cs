@@ -15,9 +15,9 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("A lightweight, old-school messenger for Discord")]
 [assembly: AssemblyCompany("Marc Turtal")]
 [assembly: AssemblyCopyright("Â© 2026 Marc Turtal")]
-[assembly: AssemblyVersion("2.2.1.0")]
-[assembly: AssemblyFileVersion("2.2.1.0")]
-[assembly: AssemblyInformationalVersion("2.2.1")]
+[assembly: AssemblyVersion("2.3.0.0")]
+[assembly: AssemblyFileVersion("2.3.0.0")]
+[assembly: AssemblyInformationalVersion("2.3.0")]
 
 namespace Buzzcord
 {
@@ -385,6 +385,7 @@ namespace Buzzcord
                 tray.Visible = true;
             }
             UnfriendLogForm.Refill();
+            ChatDownloads.Tell();
             lastUnread = -1;
             UpdateBadge();
         }
@@ -414,6 +415,7 @@ namespace Buzzcord
             }
             if (Modern != null) Modern.SortAccounts();
             UnfriendLogForm.Refill();
+            ChatDownloads.Tell();
             lastUnread = -1;
             UpdateBadge();
             if (loud != null)
@@ -457,6 +459,7 @@ namespace Buzzcord
         {
             Program.Log("accounts: removing " + (w.Session.Me != null ? w.Session.Me.Username : "?") + " (" + reason + ")");
             w.Session.Stop();
+            ChatDownloads.Forget(w.Session);
             if (HiddenAccounts.Is(w.Session)) HiddenAccounts.Set(w.Session, false);
             PresenceManager.Instance.Sessions.Remove(w.Session);
             windows.Remove(w);
@@ -481,6 +484,7 @@ namespace Buzzcord
 
         public void ExitAll()
         {
+            ChatDownloads.Close();
             badgeTimer.Stop();
             pipeTimer.Stop();
             updateTimer.Stop();
