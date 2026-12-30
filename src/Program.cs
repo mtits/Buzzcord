@@ -15,9 +15,9 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("A lightweight, old-school messenger for Discord")]
 [assembly: AssemblyCompany("Marc Turtal")]
 [assembly: AssemblyCopyright("Â© 2026 Marc Turtal")]
-[assembly: AssemblyVersion("2.2.0.0")]
-[assembly: AssemblyFileVersion("2.2.0.0")]
-[assembly: AssemblyInformationalVersion("2.2.0")]
+[assembly: AssemblyVersion("2.2.1.0")]
+[assembly: AssemblyFileVersion("2.2.1.0")]
+[assembly: AssemblyInformationalVersion("2.2.1")]
 
 namespace Buzzcord
 {

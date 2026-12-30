@@ -70,6 +70,7 @@ namespace Buzzcord
             Check("Color emoji", EmojiTest);
             Check("Updates: versions, releases, unpacking", UpdateParseTest);
             Check("Updates: newest Windows release from the list", UpdatePickTest);
+            Check("Updates: the release feed when GitHub limits requests", UpdateFeedTest);
             Check("Friend request links take their own clicks", RowActionTest);
             Check("Friend request errors are explained", FriendErrorTest);
             Check("Blocking: the block list", BlockListTest);
@@ -130,6 +131,7 @@ namespace Buzzcord
                 Check("Gateway rejects a fake token with 4004", GatewayTest);
                 Check("QR login handshake reaches a code", () => RemoteAuthTest(uiDir));
                 Check("Updates: GitHub's latest release", UpdateLiveTest);
+                Check("Updates: GitHub's release feed", UpdateFeedLiveTest);
             }
             if (uiDir != null) Check("Render windows", () => RenderUi(uiDir));
             Settings.SetInt("TextSize", 100);
@@ -1078,6 +1080,50 @@ namespace Buzzcord
             Assert(Updater.NewestForWindows(feed[7]).Tag == "v1.3.1", "a single release object still works");
             Assert(Updater.NewestForWindows(new List<object>()) == null && Updater.NewestForWindows(null) == null, "empty feed");
             return r.Tag;
+        }
+
+        static string UpdateFeedTest()
+        {
+            string atom = "<feed><link href=\"https://github.com/mtits/Buzzcord/releases\"/>";
+            foreach (var tag in new[] { "v1.9.0", "v1.12.0", "v1.13.0-beta", "v1.11.0", "v1.10.0" })
+                atom += "<entry>\n<link rel=\"alternate\" href=\"https://github.com/mtits/Buzzcord/releases/tag/" + tag + "\"/>\n<title>x</title>" +
+                    "<content type=\"html\">&lt;h2&gt;New&lt;/h2&gt;\n&lt;ul&gt;\n&lt;li&gt;&lt;strong&gt;Hide&lt;/strong&gt; &amp;amp; seek&lt;/li&gt;\n&lt;/ul&gt;</content></entry>";
+            atom += "</feed>";
+            Func<string, System.Threading.Tasks.Task<string>> limited = url =>
+            {
+                if (url == Updater.ListApi) throw new Updater.LimitException("403");
+                Assert(url == Updater.FeedUrl, "asked for " + url);
+                return System.Threading.Tasks.Task.FromResult(atom);
+            };
+            // 1.12.0 is Mac only.
+            var asked = new List<string>();
+            Func<string, System.Threading.Tasks.Task<bool>> exists = url => { asked.Add(url); return System.Threading.Tasks.Task.FromResult(!url.Contains("1.12.0")); };
+            var r = Updater.Check(limited, exists, new Version(1, 9, 0, 0)).Result;
+            Assert(r != null && r.Tag == "v1.11.0", "picked " + (r != null ? r.Tag : "nothing"));
+            Assert(r.ZipUrl == "https://github.com/mtits/Buzzcord/releases/download/v1.11.0/Buzzcord-1.11.0-windows.zip" && r.ShaUrl == r.ZipUrl + ".sha256", "files: " + r.ZipUrl);
+            Assert(Updater.Summary(r) == "New\n- Hide & seek", "summary: " + Updater.Summary(r));
+            asked.Clear();
+            Assert(Updater.Check(limited, exists, new Version(1, 12, 0, 0)).Result == null && asked.Count == 0, "up to date");
+
+            string said = null;
+            try { var x = Updater.Check(url => { throw new Updater.LimitException("403"); }, exists, new Version(1, 0, 0, 0)).Result; }
+            catch (AggregateException ex) { said = ex.InnerException.Message; }
+            Assert(said != null && said.StartsWith("GitHub is getting too many requests"), "limited twice: " + said);
+            said = null;
+            try { var x = Updater.Check(url => { throw new System.Net.Http.HttpRequestException("offline"); }, exists, new Version(1, 0, 0, 0)).Result; }
+            catch (AggregateException ex) { said = ex.InnerException.Message; }
+            Assert(said == "offline", "offline: " + said);
+            return null;
+        }
+
+        // The real feed and the real files, with the API's refusal made up.
+        static string UpdateFeedLiveTest()
+        {
+            var t = System.Threading.Tasks.Task.Run(() => Updater.CheckFeedOnly(new Version(1, 0, 0, 0)));
+            Assert(t.Wait(30000), "GitHub didn't answer in 30 s");
+            Assert(t.Result != null, "no Windows release found in the feed");
+            Assert(Updater.Summary(t.Result).Length > 0 && !Updater.Summary(t.Result).Contains("<"), "notes: " + Updater.Summary(t.Result));
+            return t.Result.Tag;
         }
 
         static string UpdateLiveTest()

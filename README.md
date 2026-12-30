@@ -121,7 +121,7 @@ Not included: threads and forum channels, Nitro extras.
   `%APPDATA%\Buzzcord\accounts.dat`. They're never written to the log.
 - **No telemetry, no ads.** Buzzcord only connects to Discord's own servers, to hCaptcha when Discord asks
   for a captcha, to the image addresses Discord sends (avatars, attachments, Spotify album art), and to
-  GitHub to check for updates (it asks GitHub's public API for the latest release and sends nothing about
+  GitHub to check for updates (it asks GitHub's public API, or its release feed, for the latest release and sends nothing about
   you; Options > Update Buzzcord automatically turns it off). Links open in your browser only when you
   click them.
 - **Game detection only reads process names**, the same way Discord does. It never opens, reads or
