@@ -77,6 +77,8 @@ namespace Buzzcord
             PresenceManager.Instance.Changed += all;
             GroupOrder.Changed += SendSettings;
             Favorites.Changed += one;
+            Action downloads = () => downloadsDirty = true;
+            ChatDownloads.Changed += downloads;
             Notifier.HistoryChanged += one;
             FormClosed += (s, e) =>
             {
@@ -84,6 +86,7 @@ namespace Buzzcord
                 PresenceManager.Instance.Changed -= all;
                 GroupOrder.Changed -= SendSettings;
                 Favorites.Changed -= one;
+                ChatDownloads.Changed -= downloads;
                 Notifier.HistoryChanged -= one;
                 push.Dispose();
                 CloseWindows();
@@ -181,7 +184,24 @@ namespace Buzzcord
             SendAccounts();
         }
 
-        void SendAccounts() { Event("accounts", accounts.ConvertAll(a => (object)a.Session.TokenKey)); }
+        void SendAccounts()
+        {
+            Event("accounts", accounts.ConvertAll(a => (object)a.Session.TokenKey));
+            downloadsDirty = true;
+        }
+
+        // The whole chats being downloaded, and the finished ones until they're put away.
+        bool downloadsDirty;
+
+        void SendDownloads()
+        {
+            downloadsDirty = false;
+            var list = new List<object>();
+            foreach (var d in ChatDownloads.All)
+                if (Find(d.Session) != null)
+                    list.Add(Json.O("key", d.Session.TokenKey, "id", d.Channel.Id, "title", d.Title, "active", d.Active && !d.Stopping, "done", d.State == "done", "text", ChatDownloads.Describe(d)));
+            Event("downloads", list);
+        }
 
         void NewMessage(Account a, JObj m)
         {
@@ -229,6 +249,7 @@ namespace Buzzcord
         {
             if (!pageReady || !pageShowing) return;
             foreach (var a in accounts) if (a.Dirty) SendState(a);
+            if (downloadsDirty) SendDownloads();
             if (callDirty)
             {
                 callDirty = false;
@@ -604,6 +625,14 @@ namespace Buzzcord
                     if (Blocking.CanRemoveFromRecent(s, ch, true)) await s.CloseDm(ch);
                     return true;
                 case "saved": BuddyListForm.OpenFolder(AutoSaver.FolderFor(s, ch)); return true;
+                case "downloaded": return ChatDownloads.PageOf(s, ch) != null;
+                case "download": ChatDownloads.Start(s, ch); return true;
+                case "downloadStop": case "downloadHide": case "downloadOpen":
+                    var dl = ChatDownloads.Find(s, ch.Id);
+                    if (fn == "downloadOpen") { string saved = ChatDownloads.PageOf(s, ch); if (saved != null) ChatDownloads.Open(saved); }
+                    else if (dl != null && fn == "downloadStop") ChatDownloads.Cancel(dl);
+                    else if (dl != null) ChatDownloads.Dismiss(dl);
+                    return true;
                 case "call": await VoiceManager.Join(s, ch); return true;
                 case "videoCall":
                     await VoiceManager.Join(s, ch);

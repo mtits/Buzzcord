@@ -226,6 +226,7 @@ namespace Buzzcord
             };
             Session.FriendsChanged += () => UnfriendLog.SaveFriends(Session);
             Session.Ready += CompareFriends;
+            Session.Ready += () => ChatDownloads.Resume(Session);
             Session.ReactionChanged += (t, d) => { ChatForm c; if (chats.TryGetValue(d.Str("channel_id") ?? "", out c)) c.ReactionChanged(t, d); };
             Favorites.Changed += s => { if (s == Session) MarkDirty(); };
             Action reorder = () => { if (!IsDisposed) Rebuild(); };
@@ -1020,6 +1021,7 @@ namespace Buzzcord
                     }
                     if (r.Channel != null) menu.Items.Add("Mark as read", null, (s, e) => Session.MarkRead(r.Channel));
                     if (r.Channel != null) menu.Items.Add("Open saved files", null, (s, e) => OpenFolder(AutoSaver.FolderFor(Session, r.Channel)));
+                    if (r.Channel != null) menu.Items.Add("Download whole chat...", null, (s, e) => ChatDownloadsForm.Offer(this, Session, r.Channel));
                     int rel;
                     if (r.Id != null && Session.Relationships.TryGetValue(r.Id, out rel) && rel == 1)
                     {
@@ -1065,6 +1067,7 @@ namespace Buzzcord
                     menu.Items.Add("Open", null, (s, e) => Activate(r));
                     menu.Items.Add("Mark as read", null, (s, e) => Session.MarkRead(r.Channel));
                     if (r.Kind == Kind.Group) menu.Items.Add("Open saved files", null, (s, e) => OpenFolder(AutoSaver.FolderFor(Session, r.Channel)));
+                    if (r.Kind == Kind.Group) menu.Items.Add("Download whole chat...", null, (s, e) => ChatDownloadsForm.Offer(this, Session, r.Channel));
                     break;
                 case Kind.Guild:
                     menu.Items.Add("Mark server as read", null, (s, e) => { foreach (var c in r.Guild.Channels.Values) if (c.IsText) Session.MarkRead(c); });
