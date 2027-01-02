@@ -138,6 +138,25 @@ function addGame(a, type, title) {
   let t = 0; q.oninput = () => { clearTimeout(t); t = setTimeout(look, 120); }; q.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); const b = $('button', list); if (b) b.click(); } }; look();
 }
 
+// ---- Games others don't see (Windows so far) ----
+
+const hideGame = g => quiet(say('hideGame', g.id, g.name, true).then(() => toast('Friends won’t see you playing ' + g.name + '.', () => quiet(say('hideGame', g.id, g.name, false)), 'Undo')));
+function hiddenGamesDialog() {
+  const q = h('input', { type: 'search', placeholder: 'Search for a game to hide', 'aria-label': 'Search for a game to hide', spellcheck: 'false' }), list = h('div.games');
+  const row = (g, now) => h('div.row.slim', null, avatar(g.id, g.name, null, 30, true), h('span.mid', null, h('span.name', null, g.name), now && h('small.line', null, now)),
+    btn(g.hidden ? 'Share again' : 'Hide', e => { e.currentTarget.disabled = true; say('hideGame', g.id, g.name, !g.hidden).then(all => { q.value = ''; mine(all); }, look); }));
+  let all = [];
+  const mine = got => { all = got; fill(list, all.length ? all.map(g => row(g, [g.hidden ? 'Hidden' : 'Friends can see it', g.now && 'running now'].filter(Boolean).join(', '))) : h('p.empty', null, 'You aren’t hiding any games.')); };
+  const look = async () => {
+    const t = q.value.trim(); if (!t) return mine(all);
+    const found = await host('games', t).catch(() => []); if (t !== q.value.trim()) return;
+    fill(list, found.length ? found.map(g => { const hidden = all.some(x => x.hidden && (x.id === g.id || x.name.toLowerCase() === g.name.toLowerCase())); return row({ ...g, hidden }, hidden && 'Hidden'); }) : h('p.empty', null, 'Nothing found. A game that isn’t on Discord’s list shows here while it runs.'));
+  };
+  let t = 0; q.oninput = () => { clearTimeout(t); t = setTimeout(look, 120); }; q.onkeydown = e => { if (e.key === 'Enter') e.preventDefault(); };
+  dialog('Hidden games', [h('p.dim', null, 'Friends don’t see you playing these, on any of your accounts.'), q, list], [['Done', null, 'primary']]);
+  quiet(say('hiddenGames').then(mine));
+}
+
 // ---- Adding an account ----
 
 let signing = null;

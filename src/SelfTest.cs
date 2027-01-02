@@ -56,6 +56,7 @@ namespace Buzzcord
             Check("Hidden accounts: silent, uncounted, back on reveal", HiddenAccountTest);
             Check("Download whole chat: everything, once, and on from a stop", ChatDownloadTest);
             Check("Download whole chat: the queue", ChatDownloadQueueTest);
+            Check("Hidden games stay out of what others see", HiddenGamesTest);
             Check("Group order", GroupOrderTest);
             Check("Accepting a friend request, captcha included", AcceptFriendTest);
             Check("The channel a server opens on", StartChannelTest);
@@ -341,6 +342,39 @@ namespace Buzzcord
             Assert(!g.CanView(g.Channels["913"], "100"), "mods-only hidden");
             Assert(s.IsUnread(s.PrivateChannels["500"]), "DM unread");
             return null;
+        }
+
+        static string HiddenGamesTest()
+        {
+            var before = PresenceManager.Instance;
+            string kept = Settings.Get("HiddenGames", "");
+            try
+            {
+                Settings.Set("HiddenGames", "");
+                var pm = PresenceManager.Instance = new PresenceManager();
+                pm.NameForTest("111", "Odd | na:me, 50% é");
+                pm.NameForTest("222", "Sun Haven");
+                pm.SetRpc(1, "111", Json.O("details", "Ranked"), 1);
+                pm.SetRpc(2, "222", Json.O("details", "Farming"), 2);
+                for (int i = 0; i < 50 && pm.Playing().Count < 2; i++) Pump(100);
+                Func<string> seen = () => string.Join(",", pm.ActivitiesFor(null).ConvertAll(a => a.Str("application_id")).ToArray());
+                Assert(pm.Playing().Count == 2 && seen().Length == 7, "both games shared at first: " + seen());
+                int pushes = 0;
+                pm.Changed += () => pushes++;
+                string odd = pm.Playing().Find(g => g.AppId == "111").Name;
+                HiddenGames.Set("111", odd, true);
+                Assert(seen() == "222" && pushes == 1, "hidden at once, and Discord told: " + seen());
+                Assert(HiddenGames.All().Count == 1 && HiddenGames.All()[0].Name == odd, "the name is kept");
+                HiddenGames.Set("999", "SUN HAVEN", true);   // the same game under the id of Discord's list
+                Assert(seen() == "" && pm.Playing().Count == 2, "hidden by name too");
+                Assert(HiddenGames.Choices().Count == 2, "each game listed once");
+                HiddenGames.Set("222", "Sun Haven", false);
+                Assert(seen() == "222" && HiddenGames.All().Count == 1, "shared again under either id");
+                HiddenGames.Set("555", PresenceManager.Unnamed, true);
+                Assert(!HiddenGames.Has(HiddenGames.All(), "666", PresenceManager.Unnamed), "a game without a name doesn't hide the others");
+                return null;
+            }
+            finally { Settings.Set("HiddenGames", kept); Settings.Save(); PresenceManager.Instance = before; }
         }
 
         static string PipeTest()
@@ -2038,7 +2072,17 @@ namespace Buzzcord
             Assert(VoiceManager.PushToTalk, "push to talk from the page");
             Settings.SetInt("VoiceSensitivity", sensitivity);
             Settings.SetBool("VoicePushToTalk", ptt);
-            run("settingsOpen.close(); donateDialog()");
+            Settings.Set("HiddenGames", "40:VALORANT|41:Sun%20Haven");
+            run("settingsOpen.close(); hiddenGamesDialog()");
+            PageWait(w, "$('.layer') && $('.layer').querySelectorAll('.games .row').length === 2", "the hidden games");
+            Pump(300);
+            Capture(w, Path.Combine(dir, "modern-hidden-games.png"));
+            run("$('.layer .games .btn').click()");
+            PageWait(w, "$('.layer').querySelectorAll('.games .row').length === 1", "a game shared again");
+            Assert(HiddenGames.All().Count == 1 && HiddenGames.All()[0].Name == "VALORANT", "sharing again is kept");
+            using (var f = new HiddenGamesForm { StartPosition = FormStartPosition.Manual, Location = new Point(60, 60) }) { f.Show(); Pump(400); Capture(f, Path.Combine(dir, "hidden-games.png")); }
+            Settings.Set("HiddenGames", "");
+            run("$('.layer').close(); donateDialog()");
             PageWait(w, "document.querySelectorAll('.choices .btn').length === 3", "donating");
             run("document.querySelectorAll('.choices .btn')[1].click()");
             PageWait(w, "[...document.querySelectorAll('.layer img')].some(i => i.naturalWidth > 100)", "the GCash code");

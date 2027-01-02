@@ -401,6 +401,7 @@ namespace Buzzcord
             var share = new ToolStripMenuItem("Share my &game activity") { CheckOnClick = true };
             share.CheckedChanged += (s, e) => { if (share.Checked != PresenceManager.Instance.Shares(Session)) PresenceManager.Instance.SetShares(Session, share.Checked); };
             status.DropDownItems.Add(share);
+            status.DropDownItems.Add("&Hidden games...", null, (s, e) => { using (var f = new HiddenGamesForm()) f.ShowDialog(this); });
             status.DropDownItems.Add("My &games on my profile...", null, (s, e) => { if (Session.Me != null) ProfileForm.Open(Session, Session.Me.Id, null); });
             status.DropDownOpening += (s, e) =>
             {
@@ -642,6 +643,11 @@ namespace Buzzcord
                 string app = a.Str("application_id");
                 if (app == null || a.Long("type") != 0) continue;
                 menu.Items.Add(GameBoard.AddMenu(this, Session, app, a.Str("name"), t => state.Text = t));
+            }
+            foreach (var g in PresenceManager.Instance.ActivitiesFor(Session))
+            {
+                string id = g.Str("application_id"), name = g.Str("name");
+                if (id != null) menu.Items.Add("Hide " + (name ?? "").Replace("&", "&&") + " from others", null, (s, e) => HiddenGames.Set(id, name, true));
             }
             if (Session.DiscordSharesGames == false || Session.FriendsMissGame)
                 menu.Items.Add("Why can't friends see it?", null, (s, e) => ExplainHiddenGame());

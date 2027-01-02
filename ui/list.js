@@ -52,7 +52,7 @@ const tellCurrent = () => { if (MAC) quiet(host('current', S.cur)); };
 function accountMenu(e, a) {
   if (!a || !a.ready) return;
   showMenu(e, [['online', 'idle', 'dnd', 'invisible'].map(s => [STATUS[s], () => say('status', a.key, s), { on: a.status === s }]),
-    null, ['Set a status message…', () => customStatus(a)], ['Share my game activity', () => say('shares', a.key, !a.shares), { on: a.shares }], ['My profile', () => showPerson(a, a.me)], null,
+    null, ['Set a status message…', () => customStatus(a)], ['Share my game activity', () => say('shares', a.key, !a.shares), { on: a.shares }], ...(MAC ? [] : (a.playing || []).map(g => ['Hide ' + g.name + ' from others', () => hideGame(g)])), !MAC && ['Hidden games…', hiddenGamesDialog], ['My profile', () => showPerson(a, a.me)], null,
     ['Open saved files', () => host('savedAll', a.key)], ['Blocked users…', () => blockedDialog(a)],
     !MAC && ['Hide this account…', () => hideAccount(a)],
     ['Sign out', async () => { if (await confirmBox('Sign out ' + person(a, a.me).name + '?', 'Buzzcord forgets this account on this ' + (MAC ? 'Mac' : 'PC') + '. Saved files stay.', 'Sign out', true)) host('signOut', a.key); }, { danger: true }]].filter(x => x !== false).flatMap(x => x && Array.isArray(x[0]) ? x : [x]));

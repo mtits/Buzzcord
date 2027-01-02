@@ -39,6 +39,8 @@ namespace Buzzcord
                     var found = new List<object>();
                     foreach (var g in PresenceManager.Instance.Detector.Search(str(0), 40)) found.Add(Json.O("id", g.AppId, "name", g.Name));
                     return found;
+                case "hiddenGames": return HiddenGames.ForPage();
+                case "hideGame": HiddenGames.Set(str(0), str(1), yes(2)); return HiddenGames.ForPage();
                 case "reveal": return app.RevealAccounts();
                 case "unfriends": return Unfriends();
                 case "answer": Answer(str(0), yes(1)); return true;
