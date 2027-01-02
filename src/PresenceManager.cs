@@ -41,11 +41,28 @@ namespace Buzzcord
             s.PushPresence();
         }
 
+        public const string Unnamed = "a game";   // when Discord won't say what it's called
+
         // The activities to send for one account, newest rich presence first.
         public List<JObj> ActivitiesFor(Session s)
         {
+            if (s != null && !Shares(s)) return new List<JObj>();
+            var result = Everything();
+            if (result.Count == 0) return result;
+            var hidden = HiddenGames.All();
+            result.RemoveAll(a => HiddenGames.Has(hidden, a.Str("application_id"), a.Str("name")));
+            return result;
+        }
+
+        // What's running now, hidden or not.
+        public List<GameDetector.Game> Playing()
+        {
+            return Everything().ConvertAll(a => new GameDetector.Game { AppId = a.Str("application_id"), Name = a.Str("name") ?? Unnamed });
+        }
+
+        List<JObj> Everything()
+        {
             var result = new List<JObj>();
-            if (s != null && !Shares(s)) return result;
             var apps = new HashSet<string>();
             var entries = new List<RpcEntry>(rpc.Values);
             entries.Sort((a, b) => b.Order.CompareTo(a.Order));
@@ -100,7 +117,7 @@ namespace Buzzcord
             Post(() => { if (rpc.Remove(connId)) Push(); });
         }
 
-        void Push()
+        public void Push()
         {
             foreach (var s in Sessions) if (s.IsReady) s.PushPresence();
             if (Changed != null) Changed();
@@ -186,6 +203,8 @@ namespace Buzzcord
             return outA;
         }
 
+        public void NameForTest(string appId, string name) { lock (appNames) appNames[appId] = name; }
+
         async Task<string> AppName(string appId)
         {
             string name;
@@ -203,7 +222,7 @@ namespace Buzzcord
                 }
                 catch (Exception ex) { Program.Log("app name " + appId + ": " + ex.Message); }
             }
-            if (string.IsNullOrEmpty(name)) name = "a game";
+            if (string.IsNullOrEmpty(name)) name = Unnamed;
             lock (appNames) appNames[appId] = name;
             return name;
         }

@@ -24,6 +24,7 @@ namespace Buzzcord
             o["custom"] = s.CustomStatusText ?? "";
             o["shares"] = PresenceManager.Instance.Shares(s);
             o["game"] = acts.Count > 0 ? Presence.Describe(acts[0]) : null;
+            o["playing"] = acts.FindAll(x => x.Str("application_id") != null).ConvertAll(x => (object)Json.O("id", x.Str("application_id"), "name", x.Str("name")));
             o["gameHidden"] = acts.Count > 0 && (s.DiscordSharesGames == false || s.FriendsMissGame);
             o["unread"] = s.BadgeCount();
             o["alerts"] = Notifier.Unseen(s);

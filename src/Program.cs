@@ -15,9 +15,9 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("A lightweight, old-school messenger for Discord")]
 [assembly: AssemblyCompany("Marc Turtal")]
 [assembly: AssemblyCopyright("Â© 2026 Marc Turtal")]
-[assembly: AssemblyVersion("2.3.0.0")]
-[assembly: AssemblyFileVersion("2.3.0.0")]
-[assembly: AssemblyInformationalVersion("2.3.0")]
+[assembly: AssemblyVersion("2.4.0.0")]
+[assembly: AssemblyFileVersion("2.4.0.0")]
+[assembly: AssemblyInformationalVersion("2.4.0")]
 
 namespace Buzzcord
 {
@@ -691,6 +691,8 @@ namespace Buzzcord
             text += "\n\nDetected games running: " + (running.Count > 0 ? string.Join(", ", running) : "none");
             var acts = PresenceManager.Instance.ActivitiesFor(null);
             text += "\nShared activity: " + (acts.Count > 0 ? Presence.Describe(acts[0]) : "nothing right now");
+            var hidden = HiddenGames.All();
+            if (hidden.Count > 0) text += "\nGames you hide: " + string.Join(", ", hidden.ConvertAll(g => g.Name).ToArray());
             return text;
         }
 
